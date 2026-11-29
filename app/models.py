@@ -70,5 +70,7 @@ class IndexJob(Base):
     url: Mapped[str] = mapped_column(String(300))
     status: Mapped[str] = mapped_column(String(20), server_default="queued")  # queued, running, done, failed
     error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(server_default="0")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

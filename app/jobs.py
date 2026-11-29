@@ -1,5 +1,8 @@
 import logging
-from datetime import datetime, timezone
+import os
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
 
 from app.chunker import chunk_repo
 from app.db import SessionLocal
@@ -10,15 +13,56 @@ from app.repos import MAX_CHUNKS, IndexingError, cloned_repo, parse_github_url
 
 logger = logging.getLogger("app")
 
+MAX_ATTEMPTS = 3
+STALE_MINUTES = int(os.environ.get("JOB_STALE_MINUTES", "15"))
+
+
+def claim_next_job() -> int | None:
+    """Take the oldest queued job and mark it running. Safe with several workers (SKIP LOCKED)."""
+    with SessionLocal() as db:
+        job = db.scalar(
+            select(IndexJob)
+            .where(IndexJob.status == "queued")
+            .order_by(IndexJob.id)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+        if job is None:
+            return None
+        job_id = job.id
+        job.status = "running"
+        job.attempts += 1
+        job.started_at = datetime.now(timezone.utc)
+        db.commit()
+        return job_id
+
+
+def recover_stale_jobs() -> int:
+    """Jobs left 'running' by a worker that died: queue them again, or fail them after too many tries."""
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=STALE_MINUTES)
+    with SessionLocal() as db:
+        stale = db.scalars(
+            select(IndexJob)
+            .where(IndexJob.status == "running", IndexJob.started_at < cutoff)
+            .with_for_update(skip_locked=True)
+        ).all()
+        for job in stale:
+            if job.attempts >= MAX_ATTEMPTS:
+                job.status = "failed"
+                job.error = "Indexing was interrupted too many times."
+                job.finished_at = datetime.now(timezone.utc)
+            else:
+                job.status = "queued"
+        db.commit()
+        return len(stale)
+
 
 def run_index_job(job_id: int) -> None:
     """Clone, chunk, embed and store one repo. Never raises: problems end up on the job row."""
     with SessionLocal() as db:
         job = db.get(IndexJob, job_id)
-        if job is None or job.status != "queued":
+        if job is None or job.status != "running":
             return
-        job.status = "running"
-        db.commit()
         try:
             parsed = parse_github_url(job.url)
             if parsed is None:

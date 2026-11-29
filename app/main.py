@@ -7,7 +7,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from app.models import IndexJob, Repo, User
 
-from app.jobs import run_index_job
 from app.repos import MAX_REPOS_PER_USER, parse_github_url
 
 from fastapi import Depends, FastAPI, HTTPException, status
@@ -194,7 +193,7 @@ class JobOut(BaseModel):
     repo_id: int | None
 
 
-@app.post("/repos", response_model=JobOut, status_code=status.HTTP_201_CREATED)
+@app.post("/repos", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
 def add_repo_by_url(
     body: AddRepoRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
@@ -203,17 +202,24 @@ def add_repo_by_url(
         raise HTTPException(status_code=422, detail="Only https://github.com/owner/name URLs are accepted")
     owner, name = parsed
     full_name = f"{owner}/{name}"
-    count = db.scalar(select(func.count()).select_from(Repo).where(Repo.user_id == user.id))
-    if count >= MAX_REPOS_PER_USER:
+    url = f"https://github.com/{full_name}"
+
+    repo_count = db.scalar(select(func.count()).select_from(Repo).where(Repo.user_id == user.id))
+    in_flight = db.scalars(
+        select(IndexJob).where(IndexJob.user_id == user.id, IndexJob.status.in_(["queued", "running"]))
+    ).all()
+    if repo_count + len(in_flight) >= MAX_REPOS_PER_USER:
         raise HTTPException(status_code=409, detail=f"You can have at most {MAX_REPOS_PER_USER} repos")
     if db.scalar(select(Repo).where(Repo.user_id == user.id, Repo.name == full_name)):
         raise HTTPException(status_code=409, detail="You already added this repo")
-    job = IndexJob(user_id=user.id, url=f"https://github.com/{full_name}")
+    if any(job.url == url for job in in_flight):
+        raise HTTPException(status_code=409, detail="This repo is already being indexed")
+
+    job = IndexJob(user_id=user.id, url=url)
     db.add(job)
     db.commit()
-    run_index_job(job.id)  # for now this blocks until it is finished; a queue replaces it in 7.3
     db.refresh(job)
-    return job
+    return job  # a separate worker process picks it up
 
 
 @app.get("/jobs/{job_id}", response_model=JobOut)
