@@ -35,9 +35,15 @@ def split_into_pieces(code: str, tokenizer) -> list[str]:
 
 
 def add_repo(
-    db: Session, user_id: int, repo_name: str, chunks: list[dict], embedder: SentenceTransformer
+    db: Session,
+    user_id: int,
+    repo_name: str,
+    chunks: list[dict],
+    embedder: SentenceTransformer,
+    url: str | None = None,
+    commit_sha: str | None = None,
 ) -> Repo:
-    repo = Repo(user_id=user_id, name=repo_name)
+    repo = Repo(user_id=user_id, name=repo_name, url=url, commit_sha=commit_sha)
     db.add(repo)
     db.flush()
 

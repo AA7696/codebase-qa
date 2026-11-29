@@ -3,6 +3,13 @@ import logging
 
 from fastapi.responses import StreamingResponse
 
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
+from app.models import IndexJob, Repo, User
+
+from app.jobs import run_index_job
+from app.repos import MAX_REPOS_PER_USER, parse_github_url
+
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field
@@ -172,3 +179,46 @@ def ask_stream(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+class AddRepoRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=300)
+
+
+class JobOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    url: str
+    status: str
+    error: str | None
+    repo_id: int | None
+
+
+@app.post("/repos", response_model=JobOut, status_code=status.HTTP_201_CREATED)
+def add_repo_by_url(
+    body: AddRepoRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    parsed = parse_github_url(body.url)
+    if parsed is None:
+        raise HTTPException(status_code=422, detail="Only https://github.com/owner/name URLs are accepted")
+    owner, name = parsed
+    full_name = f"{owner}/{name}"
+    count = db.scalar(select(func.count()).select_from(Repo).where(Repo.user_id == user.id))
+    if count >= MAX_REPOS_PER_USER:
+        raise HTTPException(status_code=409, detail=f"You can have at most {MAX_REPOS_PER_USER} repos")
+    if db.scalar(select(Repo).where(Repo.user_id == user.id, Repo.name == full_name)):
+        raise HTTPException(status_code=409, detail="You already added this repo")
+    job = IndexJob(user_id=user.id, url=f"https://github.com/{full_name}")
+    db.add(job)
+    db.commit()
+    run_index_job(job.id)  # for now this blocks until it is finished; a queue replaces it in 7.3
+    db.refresh(job)
+    return job
+
+
+@app.get("/jobs/{job_id}", response_model=JobOut)
+def get_job(job_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    job = db.scalar(select(IndexJob).where(IndexJob.id == job_id, IndexJob.user_id == user.id))
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job

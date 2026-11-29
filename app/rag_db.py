@@ -5,7 +5,7 @@ from collections.abc import Iterator
 
 from dotenv import load_dotenv
 from openai import OpenAI
-from sentence_transformers import SentenceTransformer
+from app.embedding import get_embedder
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,8 +15,7 @@ from app.search import hybrid_search
 load_dotenv()
 client = OpenAI()
 llm_model = os.environ["OPENAI_MODEL"]
-embedder = SentenceTransformer("all-MiniLM-L6-v2")
-
+embedder = get_embedder()
 K = 5
 MAX_CONST_LINES = 20
 MAX_EXTRA = 3

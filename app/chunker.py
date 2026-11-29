@@ -1,8 +1,10 @@
 import ast
 from pathlib import Path
 
-SKIP_FOLDERS = {".git", ".venv", "__pycache__", "tests", "docs"}
-
+SKIP_FOLDERS = {
+    ".git", ".venv", "venv", "__pycache__", "tests", "docs",
+    "node_modules", "site-packages", ".tox", "build", "dist",
+}
 
 def is_stub(node) -> bool:
     if len(node.body) != 1:
@@ -98,11 +100,14 @@ def chunk_repo(repo_path: Path, skip_folders: set[str] = SKIP_FOLDERS) -> tuple[
     """Chunk every Python file of a repo. Returns (chunks, files that could not be read)."""
     all_chunks, skipped = [], []
     for file_path in sorted(repo_path.rglob("*.py")):
-        folders = file_path.relative_to(repo_path).parts
-        if any(part in skip_folders for part in folders):
+        relative = file_path.relative_to(repo_path)
+        if any(part in skip_folders for part in relative.parts):
+            continue
+        if file_path.is_symlink():
+            skipped.append(relative.as_posix())
             continue
         try:
             all_chunks.extend(chunk_file(file_path, repo_path))
-        except (SyntaxError, UnicodeDecodeError):
-            skipped.append(file_path.relative_to(repo_path).as_posix())
+        except (SyntaxError, UnicodeDecodeError, ValueError, RecursionError):
+            skipped.append(relative.as_posix())
     return all_chunks, skipped
