@@ -2,6 +2,7 @@ import json
 import logging
 
 from fastapi.responses import StreamingResponse
+from app.webhooks import router as webhook_router
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
@@ -29,6 +30,8 @@ from app.security import (
 
 app = FastAPI(title="Codebase Q&A")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
+
+app.include_router(webhook_router)
 
 logger = logging.getLogger("app")
 
