@@ -51,6 +51,7 @@ class Chunk(Base):
     search_vector: Mapped[Any] = mapped_column(
         TSVECTOR, Computed("to_tsvector('simple', search_tokens)", persisted=True)
     )
+    content_hash: Mapped[str | None] = mapped_column(String(64), index=True)
 
 
 class Piece(Base):
@@ -70,6 +71,7 @@ class IndexJob(Base):
     url: Mapped[str] = mapped_column(String(300))
     status: Mapped[str] = mapped_column(String(20), server_default="queued")  # queued, running, done, failed
     error: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(String(300))
     attempts: Mapped[int] = mapped_column(server_default="0")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -7,8 +7,8 @@ from sqlalchemy import select
 from app.chunker import chunk_repo
 from app.db import SessionLocal
 from app.embedding import get_embedder
-from app.indexing import add_repo
-from app.models import IndexJob
+from app.indexing import add_repo, refresh_repo
+from app.models import IndexJob, Repo
 from app.repos import MAX_CHUNKS, IndexingError, cloned_repo, parse_github_url
 
 logger = logging.getLogger("app")
@@ -57,12 +57,12 @@ def recover_stale_jobs() -> int:
         return len(stale)
 
 
-def run_index_job(job_id: int) -> None:
-    """Clone, chunk, embed and store one repo. Never raises: problems end up on the job row."""
+def run_index_job(job_id: int) -> str:
+    """Clone, chunk, embed and store one repo, new or an update of an existing one. Never raises."""
     with SessionLocal() as db:
         job = db.get(IndexJob, job_id)
         if job is None or job.status != "running":
-            return
+            return "missing"
         try:
             parsed = parse_github_url(job.url)
             if parsed is None:
@@ -74,10 +74,19 @@ def run_index_job(job_id: int) -> None:
                 raise IndexingError("No Python code found in the repository.")
             if len(chunks) > MAX_CHUNKS:
                 raise IndexingError(f"Too many chunks ({len(chunks)}; the limit is {MAX_CHUNKS}).")
-            repo = add_repo(
-                db, job.user_id, f"{owner}/{name}", chunks, get_embedder(), url=job.url, commit_sha=sha
-            )
-            job.repo_id = repo.id
+
+            if job.repo_id is not None:  # an update of a repo that already exists
+                repo = db.scalar(select(Repo).where(Repo.id == job.repo_id, Repo.user_id == job.user_id))
+                if repo is None:
+                    raise IndexingError("The repository no longer exists.")
+                stats = refresh_repo(db, repo, chunks, get_embedder(), sha)
+                job.summary = "unchanged {unchanged}, moved {moved}, added {added}, removed {removed}".format(**stats)
+            else:
+                repo = add_repo(
+                    db, job.user_id, f"{owner}/{name}", chunks, get_embedder(), url=job.url, commit_sha=sha
+                )
+                job.repo_id = repo.id
+                job.summary = f"indexed {len(chunks)} chunks"
             job.status = "done"
         except IndexingError as exc:
             db.rollback()
@@ -90,3 +99,4 @@ def run_index_job(job_id: int) -> None:
             job.error = "Indexing failed unexpectedly."
         job.finished_at = datetime.now(timezone.utc)
         db.commit()
+        return job.status

@@ -190,6 +190,7 @@ class JobOut(BaseModel):
     url: str
     status: str
     error: str | None
+    summary: str | None
     repo_id: int | None
 
 
@@ -227,4 +228,24 @@ def get_job(job_id: int, user: User = Depends(get_current_user), db: Session = D
     job = db.scalar(select(IndexJob).where(IndexJob.id == job_id, IndexJob.user_id == user.id))
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+@app.post("/repos/{repo_id}/refresh", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
+def refresh_repo_endpoint(
+    repo_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    repo = db.scalar(select(Repo).where(Repo.id == repo_id, Repo.user_id == user.id))
+    if repo is None:
+        raise HTTPException(status_code=404, detail="Repo not found")
+    if not repo.url:
+        raise HTTPException(status_code=409, detail="This repo has no URL to update from")
+    busy = db.scalar(
+        select(IndexJob).where(IndexJob.repo_id == repo.id, IndexJob.status.in_(["queued", "running"]))
+    )
+    if busy:
+        raise HTTPException(status_code=409, detail="This repo is already being updated")
+    job = IndexJob(user_id=user.id, repo_id=repo.id, url=repo.url)
+    db.add(job)
+    db.commit()
+    db.refresh(job)
     return job
