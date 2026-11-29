@@ -6,8 +6,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import User
-from app.rag import ask, refused
+from app.models import Repo, User
+from app.rag_db import answer_question, refused
 from app.security import (
     DUMMY_HASH,
     create_access_token,
@@ -21,6 +21,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
 
 
 class AskRequest(BaseModel):
+    repo_id: int
     question: str = Field(min_length=1, max_length=1000)
 
 
@@ -29,6 +30,7 @@ class Source(BaseModel):
     name: str
     start: int
     end: int
+    via: str
 
 
 class AskResponse(BaseModel):
@@ -45,6 +47,11 @@ class SignupRequest(BaseModel):
 class UserOut(BaseModel):
     id: int
     email: str
+
+
+class RepoOut(BaseModel):
+    id: int
+    name: str
 
 
 class TokenOut(BaseModel):
@@ -90,7 +97,6 @@ def signup(body: SignupRequest, db: Session = Depends(get_db)):
 @app.post("/login", response_model=TokenOut)
 def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == form.username.strip().lower()))
-    # Hash against a dummy when the user does not exist, so both cases take similar time
     ok = verify_password(form.password, user.password_hash if user else DUMMY_HASH)
     if user is None or not ok:
         raise HTTPException(
@@ -106,15 +112,23 @@ def me(user: User = Depends(get_current_user)):
     return UserOut(id=user.id, email=user.email)
 
 
+@app.get("/repos", response_model=list[RepoOut])
+def list_repos(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    repos = db.scalars(select(Repo).where(Repo.user_id == user.id).order_by(Repo.id)).all()
+    return [RepoOut(id=r.id, name=r.name) for r in repos]
+
+
 @app.post("/ask", response_model=AskResponse)
-def ask_question(body: AskRequest, user: User = Depends(get_current_user)):
-    result = ask(body.question)
-    sources = [
-        Source(file=c["file"], name=c["name"], start=c["start"], end=c["end"])
-        for c in result["retrieved"]
-    ]
+def ask_question(
+    body: AskRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    # The repo must belong to the logged-in user. Same 404 whether it is missing or someone else's.
+    repo = db.scalar(select(Repo).where(Repo.id == body.repo_id, Repo.user_id == user.id))
+    if repo is None:
+        raise HTTPException(status_code=404, detail="Repo not found")
+    result = answer_question(db, repo.id, body.question)
     return AskResponse(
         answer=result["answer"],
         refused=refused(result["answer"]),
-        sources=sources,
+        sources=[Source(**s) for s in result["sources"]],
     )

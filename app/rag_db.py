@@ -1,0 +1,88 @@
+import ast
+import os
+import re
+
+from dotenv import load_dotenv
+from openai import OpenAI
+from sentence_transformers import SentenceTransformer
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import Chunk
+from app.search import hybrid_search
+
+load_dotenv()
+client = OpenAI()
+llm_model = os.environ["OPENAI_MODEL"]
+embedder = SentenceTransformer("all-MiniLM-L6-v2")
+
+K = 5
+MAX_CONST_LINES = 20
+MAX_EXTRA = 3
+
+SYSTEM_PROMPT = (
+    "You answer questions about a code repository. "
+    "Use ONLY the numbered code chunks you are given. "
+    "After each claim, cite the chunk number like [1]. "
+    "If the chunks do not contain the answer, say exactly: "
+    "\"I don't know based on the retrieved code.\" Do not guess."
+)
+
+
+def refused(text: str) -> bool:
+    return "i don't know based on the retrieved code" in text.lower().replace("\u2019", "'")
+
+
+def constants_mentioned(db: Session, repo_id: int, chunks: list[Chunk]) -> list[Chunk]:
+    """Constants (like HOOKS) that the retrieved code mentions, as extra context."""
+    const_chunks = db.scalars(
+        select(Chunk).where(Chunk.repo_id == repo_id, Chunk.kind == "constants")
+    ).all()
+    const_of = {}
+    for c in const_chunks:
+        if c.end_line - c.start_line + 1 > MAX_CONST_LINES:
+            continue
+        for node in ast.parse(c.code).body:
+            if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                continue
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            if isinstance(target, ast.Name) and target.id.isupper():
+                const_of.setdefault(target.id, c)
+    extras = []
+    for chunk in chunks:
+        for word in dict.fromkeys(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", chunk.code)):
+            c = const_of.get(word)
+            if c is not None and c not in extras:
+                extras.append(c)
+    return extras[:MAX_EXTRA]
+
+
+def build_prompt(question: str, items: list[Chunk]) -> str:
+    parts = []
+    for number, c in enumerate(items, start=1):
+        header = f"[{number}] {c.file} lines {c.start_line}-{c.end_line} ({c.name})"
+        parts.append(header + "\n" + c.code)
+    return "Code chunks:\n\n" + "\n\n".join(parts) + f"\n\nQuestion: {question}"
+
+
+def answer_question(db: Session, repo_id: int, question: str) -> dict:
+    query_vector = embedder.encode(question)
+    ids = hybrid_search(db, repo_id, question, query_vector, limit=K)
+    by_id = {c.id: c for c in db.scalars(select(Chunk).where(Chunk.id.in_(ids)))}
+    top = [by_id[i] for i in ids]
+    extras = constants_mentioned(db, repo_id, top)
+    items = top + extras
+
+    response = client.chat.completions.create(
+        model=llm_model,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": build_prompt(question, items)},
+        ],
+    )
+    sources = [
+        {"file": c.file, "name": c.name, "start": c.start_line, "end": c.end_line,
+         "via": "search" if i < len(top) else "context"}
+        for i, c in enumerate(items)
+    ]
+    return {"answer": response.choices[0].message.content, "sources": sources}
