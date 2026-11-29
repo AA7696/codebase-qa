@@ -1,6 +1,7 @@
 import ast
 import os
 import re
+from collections.abc import Iterator
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -65,24 +66,35 @@ def build_prompt(question: str, items: list[Chunk]) -> str:
     return "Code chunks:\n\n" + "\n\n".join(parts) + f"\n\nQuestion: {question}"
 
 
-def answer_question(db: Session, repo_id: int, question: str) -> dict:
+def prepare_answer(db: Session, repo_id: int, question: str) -> tuple[list[dict], list[dict]]:
+    """All the database work: retrieve chunks and build the model messages and the sources list."""
     query_vector = embedder.encode(question)
     ids = hybrid_search(db, repo_id, question, query_vector, limit=K)
     by_id = {c.id: c for c in db.scalars(select(Chunk).where(Chunk.id.in_(ids)))}
     top = [by_id[i] for i in ids]
-    extras = constants_mentioned(db, repo_id, top)
-    items = top + extras
+    items = top + constants_mentioned(db, repo_id, top)
 
-    response = client.chat.completions.create(
-        model=llm_model,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": build_prompt(question, items)},
-        ],
-    )
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": build_prompt(question, items)},
+    ]
     sources = [
         {"file": c.file, "name": c.name, "start": c.start_line, "end": c.end_line,
          "via": "search" if i < len(top) else "context"}
         for i, c in enumerate(items)
     ]
+    return messages, sources
+
+
+def answer_question(db: Session, repo_id: int, question: str) -> dict:
+    messages, sources = prepare_answer(db, repo_id, question)
+    response = client.chat.completions.create(model=llm_model, messages=messages)
     return {"answer": response.choices[0].message.content, "sources": sources}
+
+
+def stream_answer(messages: list[dict]) -> Iterator[str]:
+    """Pieces of the answer text as the model writes them. Does not use the database."""
+    stream = client.chat.completions.create(model=llm_model, messages=messages, stream=True)
+    for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta.content:
+            yield chunk.choices[0].delta.content

@@ -1,3 +1,8 @@
+import json
+import logging
+
+from fastapi.responses import StreamingResponse
+
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field
@@ -7,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import Repo, User
-from app.rag_db import answer_question, refused
+from app.rag_db import answer_question, prepare_answer, refused, stream_answer
 from app.security import (
     DUMMY_HASH,
     create_access_token,
@@ -18,6 +23,12 @@ from app.security import (
 
 app = FastAPI(title="Codebase Q&A")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
+
+logger = logging.getLogger("app")
+
+
+def sse(event: dict) -> str:
+    return f"data: {json.dumps(event)}\n\n"
 
 
 class AskRequest(BaseModel):
@@ -131,4 +142,33 @@ def ask_question(
         answer=result["answer"],
         refused=refused(result["answer"]),
         sources=[Source(**s) for s in result["sources"]],
+    )
+
+@app.post("/ask/stream")
+def ask_stream(
+    body: AskRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    repo = db.scalar(select(Repo).where(Repo.id == body.repo_id, Repo.user_id == user.id))
+    if repo is None:
+        raise HTTPException(status_code=404, detail="Repo not found")
+    # Every database call happens here, before the stream starts
+    messages, sources = prepare_answer(db, repo.id, body.question)
+
+    def events():
+        yield sse({"type": "sources", "sources": sources})
+        text = ""
+        try:
+            for piece in stream_answer(messages):
+                text += piece
+                yield sse({"type": "token", "text": piece})
+        except Exception:
+            logger.exception("streaming the answer failed")
+            yield sse({"type": "error", "message": "The model call failed. Try again."})
+            return
+        yield sse({"type": "done", "refused": refused(text)})
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

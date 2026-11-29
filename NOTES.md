@@ -131,3 +131,11 @@ Reranker helped in Step 5 (+4), hurts hit here (-2); first stage is better now.
 Caveat: variants chosen on the same 57 questions; gaps are 2 to 4 questions.
 Misses: rows 1, 2, 36 at rank 6; row 46 at rank 10.
 Decision: service uses hybrid ts_rank, no reranker (revisit with a bigger question set).
+
+6.5d: /ask on the database works for Session.mount (rank 1, correct, cited, via=search/context).
+Limitation: constants-as-context still adds an unrelated chunk (models.py REDIRECT_STATI, triggered by
+DEFAULT_REDIRECT_LIMIT in Session.__init__). Idea (untested): only add a constant when the question shares a word with it.
+
+6.6 streaming (SSE): /ask/stream sends sources, token, done, error events. One run each, redirects question:
+sources 0.8 s, first words 10.5 s, finished 16.3 s (584 pieces); non-streaming /ask 25.6 s (different generation, not a fair comparison).
+Retrieval is under a second; the wait is the reasoning model. Idea for Step 8: concise-answer instruction, measured with the eval set.
