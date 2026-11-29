@@ -123,3 +123,11 @@ One question = 1.75 points of hit rate. Rows 5.5 onward are not strictly compara
 Gotcha 1: "@" in the password broke the DATABASE_URL (use letters and numbers only).
 Gotcha 2: a Postgres service already installed on the laptop (postgres.exe) held port 5432, so the app was
 talking to the wrong database. Docker's database now uses host port 5433. Found with netstat + tasklist.
+
+# Database pipeline (6.5c), 57 answerable questions, top 5
+Hybrid ts_rank: 0.93 / 0.84 / 0.73 (53 of 57). + reranker top 10: 0.89 / 0.81 / 0.74. Step 5 in-memory: 0.86 / 0.77 / 0.74.
+Keyword only: ts_rank 0.86, idf 0.70 (my idf ignored term frequency, so ties). max_df 0.5: hit down 2, MRR up 0.02 (noise).
+Reranker helped in Step 5 (+4), hurts hit here (-2); first stage is better now.
+Caveat: variants chosen on the same 57 questions; gaps are 2 to 4 questions.
+Misses: rows 1, 2, 36 at rank 6; row 46 at rank 10.
+Decision: service uses hybrid ts_rank, no reranker (revisit with a bigger question set).

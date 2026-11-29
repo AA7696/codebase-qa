@@ -1,22 +1,14 @@
-from sqlalchemy import func, literal_column, select
+import math
+from functools import reduce
+from operator import add
+
+from sqlalchemy import case, func, literal_column, select
 from sqlalchemy.orm import Session
 
 from app.models import Chunk, Piece
 from app.text import STOPWORDS, tokenize
 
 RRF_K = 60
-
-
-def _matches(term: str):
-    query = func.to_tsquery(literal_column("'simple'::regconfig"), term)
-    return Chunk.search_vector.op("@@")(query)
-
-
-def term_doc_count(db: Session, repo_id: int, term: str) -> int:
-    """How many chunks of the repo contain this word."""
-    return db.scalar(
-        select(func.count()).select_from(Chunk).where(Chunk.repo_id == repo_id, _matches(term))
-    )
 
 
 def vector_search(db: Session, repo_id: int, query_vector, limit: int = 50) -> list[int]:
@@ -33,6 +25,7 @@ def vector_search(db: Session, repo_id: int, query_vector, limit: int = 50) -> l
     )
     return [chunk_id for chunk_id, _ in db.execute(stmt)]
 
+
 def query_terms(question: str) -> list[str]:
     """Search words from a question: lowercase, no stopwords, no duplicates."""
     terms = []
@@ -42,36 +35,89 @@ def query_terms(question: str) -> list[str]:
     return terms
 
 
+def _tsquery(text: str):
+    return func.to_tsquery(literal_column("'simple'::regconfig"), text)
+
+
+def _matches(term: str):
+    return Chunk.search_vector.op("@@")(_tsquery(term))
+
+
+def _searchable(repo_id: int):
+    """Chunks that take part in keyword search: this repo, without constants chunks."""
+    return (Chunk.repo_id == repo_id, Chunk.kind != "constants")
+
+
+def chunk_count(db: Session, repo_id: int) -> int:
+    return db.scalar(select(func.count()).select_from(Chunk).where(*_searchable(repo_id)))
+
+
+def term_doc_count(db: Session, repo_id: int, term: str) -> int:
+    """How many searchable chunks of the repo contain this word."""
+    return db.scalar(
+        select(func.count()).select_from(Chunk).where(*_searchable(repo_id), _matches(term))
+    )
+
+
 def keyword_search(
     db: Session, repo_id: int, question: str, limit: int = 50, max_df: float | None = None
 ) -> list[int]:
-    """Chunk ids of one repo that contain any search word, best ts_rank first.
+    """Chunks containing any search word, best ts_rank first.
     With max_df, words found in more than that share of the chunks are ignored."""
     terms = query_terms(question)
     if max_df is not None and terms:
-        total = db.scalar(select(func.count()).select_from(Chunk).where(Chunk.repo_id == repo_id))
+        total = chunk_count(db, repo_id)
         terms = [t for t in terms if term_doc_count(db, repo_id, t) <= max_df * total]
     if not terms:
         return []
-    query = func.to_tsquery(literal_column("'simple'::regconfig"), " | ".join(terms))
+    query = _tsquery(" | ".join(terms))
     rank = func.ts_rank(Chunk.search_vector, query).label("rank")
     stmt = (
         select(Chunk.id, rank)
-        .where(Chunk.repo_id == repo_id, Chunk.search_vector.op("@@")(query))
+        .where(*_searchable(repo_id), Chunk.search_vector.op("@@")(query))
         .order_by(rank.desc(), Chunk.id)
         .limit(limit)
     )
     return [chunk_id for chunk_id, _ in db.execute(stmt)]
 
 
+def keyword_search_idf(db: Session, repo_id: int, question: str, limit: int = 50) -> list[int]:
+    """Each search word counts once, weighted by how rare it is (BM25's idf)."""
+    terms = query_terms(question)
+    total = chunk_count(db, repo_id)
+    weighted = []
+    for term in terms:
+        df = term_doc_count(db, repo_id, term)
+        if df:
+            idf = math.log(1 + (total - df + 0.5) / (df + 0.5))
+            weighted.append(case((_matches(term), idf), else_=0.0))
+    if not weighted:
+        return []
+    score = reduce(add, weighted).label("score")
+    stmt = (
+        select(Chunk.id, score)
+        .where(*_searchable(repo_id))
+        .order_by(score.desc(), Chunk.id)
+        .limit(limit)
+    )
+    return [chunk_id for chunk_id, s in db.execute(stmt) if s > 0]
+
+
 def hybrid_search(
-    db: Session, repo_id: int, question: str, query_vector, limit: int = 50, max_df: float | None = None
+    db: Session,
+    repo_id: int,
+    question: str,
+    query_vector,
+    limit: int = 50,
+    max_df: float | None = None,
+    keyword: str = "rank",
 ) -> list[int]:
     """Vector and keyword results merged with reciprocal rank fusion."""
-    lists = [
-        vector_search(db, repo_id, query_vector, limit=100),
-        keyword_search(db, repo_id, question, limit=100, max_df=max_df),
-    ]
+    if keyword == "idf":
+        keyword_ids = keyword_search_idf(db, repo_id, question, limit=100)
+    else:
+        keyword_ids = keyword_search(db, repo_id, question, limit=100, max_df=max_df)
+    lists = [vector_search(db, repo_id, query_vector, limit=100), keyword_ids]
     fused: dict[int, float] = {}
     for ids in lists:
         for rank, chunk_id in enumerate(ids, start=1):
