@@ -12,13 +12,14 @@ from app.models import Chunk, IndexJob, Repo, User
 
 from app.repos import MAX_REPOS_PER_USER, parse_github_url
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app import answer_cache
 from app.cache import redis_is_up
 from app.ratelimit import (
     AUTH_ATTEMPTS_PER_MINUTE,
@@ -223,16 +224,31 @@ def delete_repo(repo_id: int, user: User = Depends(get_current_user), db: Sessio
 
 @app.post("/ask", response_model=AskResponse, dependencies=[Depends(limit_questions)])
 def ask_question(
-    body: AskRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    body: AskRequest,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     # The repo must belong to the logged-in user. Same 404 whether it is missing or someone else's.
     repo = db.scalar(select(Repo).where(Repo.id == body.repo_id, Repo.user_id == user.id))
     if repo is None:
         raise HTTPException(status_code=404, detail="Repo not found")
+
+    cached = answer_cache.get_cached(repo.id, repo.commit_sha, body.question)
+    if cached is not None:
+        logger.info("ask: cache hit (repo %s)", repo.id)
+        response.headers["X-Cache"] = "HIT"
+        return AskResponse(
+            answer=cached["answer"], refused=cached["refused"], sources=[Source(**s) for s in cached["sources"]]
+        )
+
     result = answer_question(db, repo.id, body.question)
+    is_refused = refused(result["answer"])
+    answer_cache.store(repo.id, repo.commit_sha, body.question, result["answer"], result["sources"], is_refused)
+    response.headers["X-Cache"] = "MISS"
     return AskResponse(
         answer=result["answer"],
-        refused=refused(result["answer"]),
+        refused=is_refused,
         sources=[Source(**s) for s in result["sources"]],
     )
 
@@ -243,8 +259,25 @@ def ask_stream(
     repo = db.scalar(select(Repo).where(Repo.id == body.repo_id, Repo.user_id == user.id))
     if repo is None:
         raise HTTPException(status_code=404, detail="Repo not found")
+    stream_headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+    cached = answer_cache.get_cached(repo.id, repo.commit_sha, body.question)
+    if cached is not None:
+        logger.info("ask/stream: cache hit (repo %s)", repo.id)
+
+        def cached_events():
+            # The same events as a live answer, with the whole text in one token event.
+            yield sse({"type": "sources", "sources": cached["sources"]})
+            yield sse({"type": "token", "text": cached["answer"]})
+            yield sse({"type": "done", "refused": cached["refused"]})
+
+        return StreamingResponse(
+            cached_events(), media_type="text/event-stream", headers={**stream_headers, "X-Cache": "HIT"}
+        )
+
     # Every database call happens here, before the stream starts
-    messages, sources = prepare_answer(db, repo.id, body.question)
+    repo_id, commit_sha = repo.id, repo.commit_sha
+    messages, sources = prepare_answer(db, repo_id, body.question)
 
     def events():
         yield sse({"type": "sources", "sources": sources})
@@ -256,13 +289,13 @@ def ask_stream(
         except Exception:
             logger.exception("streaming the answer failed")
             yield sse({"type": "error", "message": "The model call failed. Try again."})
-            return
-        yield sse({"type": "done", "refused": refused(text)})
+            return  # errors are never cached
+        is_refused = refused(text)
+        answer_cache.store(repo_id, commit_sha, body.question, text, sources, is_refused)
+        yield sse({"type": "done", "refused": is_refused})
 
     return StreamingResponse(
-        events(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        events(), media_type="text/event-stream", headers={**stream_headers, "X-Cache": "MISS"}
     )
 
 class AddRepoRequest(BaseModel):
