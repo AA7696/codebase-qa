@@ -187,3 +187,19 @@ check and the commit were one command). The API was restarted afterwards and ser
 fields. Delete, add and refresh in the dashboard are NOT yet used in the browser (repo 4 unchanged,
 newest job 14). To check in 8.1g: delete and re-add AA7696/AI-Powered-Investor-Inteligence-Platform
 (new repo id, a new "indexed 52 chunks" job), refresh it (new "unchanged 52" job), add a duplicate.
+
+# Step 8.2d: answer cache latency (2026-12-01)
+
+scripts/step8_cache_latency.py: first 5 answerable golden questions on psf/requests (commit 3c7baaa),
+/ask through the real API in-process (TestClient as test@example.com, rate limit lifted for the run),
+each asked twice. 5 model calls (~12,500 tokens). Same model as the service (OPENAI_MODEL).
+
+| Run | Median | p95 (slowest of 5) |
+|---|---|---|
+| Uncached (model answers) | 9.156 s | 11.481 s |
+| Cached (Redis answers) | 0.016 s | 0.025 s |
+
+Ablation row "+ Redis cache": retrieval metrics unchanged (the cache sits after retrieval);
+latency of a repeated question drops from ~9 s to ~0.02 s. Only repeats benefit: a new question,
+or the same question after a new commit, pays the full ~9 s. Small sample (5); in-process, so
+no network or Next.js proxy time is included.
