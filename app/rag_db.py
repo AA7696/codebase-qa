@@ -92,10 +92,16 @@ def _usage(usage) -> dict | None:
     return {"prompt": usage.prompt_tokens, "completion": usage.completion_tokens}
 
 
+def complete_answer(messages: list[dict]) -> tuple[str, dict | None]:
+    """The model's whole answer and its token usage. Does not use the database."""
+    response = client.chat.completions.create(model=llm_model, messages=messages)
+    return response.choices[0].message.content, _usage(response.usage)
+
+
 def answer_question(db: Session, repo_id: int, question: str) -> dict:
     messages, sources = prepare_answer(db, repo_id, question)
-    response = client.chat.completions.create(model=llm_model, messages=messages)
-    return {"answer": response.choices[0].message.content, "sources": sources, "usage": _usage(response.usage)}
+    answer, usage = complete_answer(messages)
+    return {"answer": answer, "sources": sources, "usage": usage}
 
 
 def stream_answer(messages: list[dict], usage: dict | None = None) -> Iterator[str]:

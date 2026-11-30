@@ -2,6 +2,7 @@ import hmac
 import json
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -31,7 +32,8 @@ from app.ratelimit import (
 )
 from app.db import get_db
 from app.models import Repo, User
-from app.rag_db import answer_question, prepare_answer, refused, stream_answer
+from app.rag_db import complete_answer, prepare_answer, refused, stream_answer
+from app.request_log import RequestLogMiddleware, add_fields, setup_logging
 from app.security import (
     DUMMY_HASH,
     create_access_token,
@@ -49,7 +51,9 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+setup_logging()
 app = FastAPI(title="Codebase Q&A", lifespan=lifespan)
+app.add_middleware(RequestLogMiddleware)
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
 
 app.include_router(webhook_router)
@@ -58,10 +62,15 @@ logger = logging.getLogger("app")
 
 
 def log_tokens(endpoint: str, repo_id: int, usage: dict | None) -> None:
+    """Put the answer's token counts on the request's log line."""
     if usage:
-        logger.info("%s: tokens prompt=%s completion=%s (repo %s)", endpoint, usage["prompt"], usage["completion"], repo_id)
+        add_fields(prompt_tokens=usage["prompt"], completion_tokens=usage["completion"])
     else:
         logger.warning("%s: the model reported no token usage (repo %s)", endpoint, repo_id)
+
+
+def ms_since(start: float) -> int:
+    return round((time.perf_counter() - start) * 1000)
 
 
 def require_budget(user: User) -> None:
@@ -142,6 +151,7 @@ def get_current_user(
             detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    add_fields(user_id=user.id)
     return user
 
 
@@ -276,26 +286,30 @@ def ask_question(
     if repo is None:
         raise HTTPException(status_code=404, detail="Repo not found")
 
+    add_fields(repo_id=repo.id)
     cached = answer_cache.get_cached(repo.id, repo.commit_sha, body.question)
+    add_fields(cache_hit=cached is not None)
     if cached is not None:
-        logger.info("ask: cache hit (repo %s)", repo.id)
+        add_fields(refused=cached["refused"])
         response.headers["X-Cache"] = "HIT"
         return AskResponse(
             answer=cached["answer"], refused=cached["refused"], sources=[Source(**s) for s in cached["sources"]]
         )
 
     require_budget(user)
-    result = answer_question(db, repo.id, body.question)
-    log_tokens("ask", repo.id, result.get("usage"))
-    budget.spend(user.id, result.get("usage"))
-    is_refused = refused(result["answer"])
-    answer_cache.store(repo.id, repo.commit_sha, body.question, result["answer"], result["sources"], is_refused)
+    start = time.perf_counter()
+    messages, sources = prepare_answer(db, repo.id, body.question)
+    add_fields(retrieval_ms=ms_since(start))
+    start = time.perf_counter()
+    answer, usage = complete_answer(messages)
+    add_fields(model_ms=ms_since(start))
+    log_tokens("ask", repo.id, usage)
+    budget.spend(user.id, usage)
+    is_refused = refused(answer)
+    add_fields(refused=is_refused)
+    answer_cache.store(repo.id, repo.commit_sha, body.question, answer, sources, is_refused)
     response.headers["X-Cache"] = "MISS"
-    return AskResponse(
-        answer=result["answer"],
-        refused=is_refused,
-        sources=[Source(**s) for s in result["sources"]],
-    )
+    return AskResponse(answer=answer, refused=is_refused, sources=[Source(**s) for s in sources])
 
 @app.post("/ask/stream", dependencies=[Depends(limit_questions)])
 def ask_stream(
@@ -306,9 +320,11 @@ def ask_stream(
         raise HTTPException(status_code=404, detail="Repo not found")
     stream_headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
+    add_fields(repo_id=repo.id)
     cached = answer_cache.get_cached(repo.id, repo.commit_sha, body.question)
+    add_fields(cache_hit=cached is not None)
     if cached is not None:
-        logger.info("ask/stream: cache hit (repo %s)", repo.id)
+        add_fields(refused=cached["refused"])
 
         def cached_events():
             # The same events as a live answer, with the whole text in one token event.
@@ -323,23 +339,31 @@ def ask_stream(
     require_budget(user)
     # Every database call happens here, before the stream starts
     repo_id, commit_sha, user_id = repo.id, repo.commit_sha, user.id
+    start = time.perf_counter()
     messages, sources = prepare_answer(db, repo_id, body.question)
+    add_fields(retrieval_ms=ms_since(start))
 
     def events():
         yield sse({"type": "sources", "sources": sources})
         text = ""
         usage: dict = {}
+        model_start = time.perf_counter()
         try:
             for piece in stream_answer(messages, usage):
+                if not text:
+                    add_fields(first_token_ms=ms_since(model_start))
                 text += piece
                 yield sse({"type": "token", "text": piece})
         except Exception:
             logger.exception("streaming the answer failed")
+            add_fields(model_ms=ms_since(model_start), stream_error=True)
             yield sse({"type": "error", "message": "The model call failed. Try again."})
             return  # errors are never cached
+        add_fields(model_ms=ms_since(model_start))
         log_tokens("ask/stream", repo_id, usage or None)
         budget.spend(user_id, usage or None)
         is_refused = refused(text)
+        add_fields(refused=is_refused)
         answer_cache.store(repo_id, commit_sha, body.question, text, sources, is_refused)
         yield sse({"type": "done", "refused": is_refused})
 

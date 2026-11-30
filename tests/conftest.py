@@ -125,9 +125,9 @@ def fake_model(monkeypatch):
 
     calls = {"model": 0, "answer": ANSWER, "usage": {"prompt": 2000, "completion": 500}}
 
-    def answer_question(db, repo_id, question):
+    def complete_answer(messages):
         calls["model"] += 1
-        return {"answer": calls["answer"], "sources": SOURCES, "usage": dict(calls["usage"])}
+        return calls["answer"], dict(calls["usage"])
 
     def prepare_answer(db, repo_id, question):
         return [{"role": "user", "content": question}], SOURCES
@@ -139,7 +139,7 @@ def fake_model(monkeypatch):
         yield from calls["answer"].split(" ")[:1]
         yield " " + " ".join(calls["answer"].split(" ")[1:])
 
-    monkeypatch.setattr(main, "answer_question", answer_question)
+    monkeypatch.setattr(main, "complete_answer", complete_answer)
     monkeypatch.setattr(main, "prepare_answer", prepare_answer)
     monkeypatch.setattr(main, "stream_answer", stream_answer)
     return calls
