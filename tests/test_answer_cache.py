@@ -95,10 +95,10 @@ def test_a_failed_stream_is_not_cached(client, owner, fake_model, monkeypatch):
     assert ask(client, owner).headers["x-cache"] == "MISS"
 
 
-def test_cache_is_skipped_when_redis_is_down(client, owner, fake_model, redis_down):
-    assert ask(client, owner).status_code == 200
-    assert ask(client, owner).headers["x-cache"] == "MISS"
-    assert fake_model["model"] == 2
+def test_redis_down_means_no_cache_and_no_model_call(client, owner, fake_model, redis_down):
+    # No cache to read, and the daily budget cannot be checked, so the model is not called (8.3b).
+    assert ask(client, owner).status_code == 503
+    assert fake_model["model"] == 0
 
 
 def test_one_users_cache_never_answers_another_users_repo(client, owner, fake_model, signup_and_login):

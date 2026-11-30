@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import answer_cache
+from app import answer_cache, budget
 from app.cache import redis_is_up
 from app.ratelimit import (
     AUTH_ATTEMPTS_PER_MINUTE,
@@ -60,6 +60,24 @@ def log_tokens(endpoint: str, repo_id: int, usage: dict | None) -> None:
         logger.info("%s: tokens prompt=%s completion=%s (repo %s)", endpoint, usage["prompt"], usage["completion"], repo_id)
     else:
         logger.warning("%s: the model reported no token usage (repo %s)", endpoint, repo_id)
+
+
+def require_budget(user: User) -> None:
+    """Before a model call: 429 if today's token budget is used up, 503 if it cannot be checked."""
+    try:
+        budget.check(user.id)
+    except budget.BudgetExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="You have used today's question budget. It resets at 00:00 UTC.",
+            headers={"Retry-After": str(exc.retry_after)},
+        )
+    except budget.BudgetUnavailable:
+        logger.warning("budget: redis not reachable, refusing a question that needs the model")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Questions are paused for a moment. Try again shortly.",
+        )
 
 
 def sse(event: dict) -> str:
@@ -249,8 +267,10 @@ def ask_question(
             answer=cached["answer"], refused=cached["refused"], sources=[Source(**s) for s in cached["sources"]]
         )
 
+    require_budget(user)
     result = answer_question(db, repo.id, body.question)
     log_tokens("ask", repo.id, result.get("usage"))
+    budget.spend(user.id, result.get("usage"))
     is_refused = refused(result["answer"])
     answer_cache.store(repo.id, repo.commit_sha, body.question, result["answer"], result["sources"], is_refused)
     response.headers["X-Cache"] = "MISS"
@@ -283,8 +303,9 @@ def ask_stream(
             cached_events(), media_type="text/event-stream", headers={**stream_headers, "X-Cache": "HIT"}
         )
 
+    require_budget(user)
     # Every database call happens here, before the stream starts
-    repo_id, commit_sha = repo.id, repo.commit_sha
+    repo_id, commit_sha, user_id = repo.id, repo.commit_sha, user.id
     messages, sources = prepare_answer(db, repo_id, body.question)
 
     def events():
@@ -300,6 +321,7 @@ def ask_stream(
             yield sse({"type": "error", "message": "The model call failed. Try again."})
             return  # errors are never cached
         log_tokens("ask/stream", repo_id, usage or None)
+        budget.spend(user_id, usage or None)
         is_refused = refused(text)
         answer_cache.store(repo_id, commit_sha, body.question, text, sources, is_refused)
         yield sse({"type": "done", "refused": is_refused})
