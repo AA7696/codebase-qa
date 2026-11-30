@@ -17,7 +17,7 @@ export default function DashboardPage() {
   return (
     <>
       <AppHeader />
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 focus:outline-none">
         <Suspense fallback={<p className="text-sm">Loading…</p>}>
           <SignedIn>
             <Dashboard />

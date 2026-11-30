@@ -35,7 +35,8 @@ export function Chat({ repoId }: { repoId: number }) {
   // Bring a new question into view.
   const turnCount = turns.length;
   useEffect(() => {
-    lastTurnRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    lastTurnRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
   }, [turnCount]);
 
   function update(id: number, change: (t: Turn) => Partial<Turn>) {

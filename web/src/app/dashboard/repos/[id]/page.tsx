@@ -21,7 +21,7 @@ export default function ChatPage({ params }: PageProps<"/dashboard/repos/[id]">)
   return (
     <>
       <AppHeader />
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 focus:outline-none">
         <Suspense fallback={<p className="text-sm">Loading…</p>}>
           <SignedInChat params={params} />
         </Suspense>

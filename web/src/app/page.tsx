@@ -32,9 +32,11 @@ const limits = [
 export default function Home() {
   const { hitRate } = results;
   return (
-    <>
-      <div className="bg-grid border-b border-rule">
-        <SiteHeader />
+    // The grid covers the whole page; the part below the hero has a solid background, so the
+    // grid shows only behind the header and the hero, while <main> still starts at the hero.
+    <div className="bg-grid flex flex-1 flex-col">
+      <SiteHeader />
+      <main id="main" tabIndex={-1} className="flex flex-1 flex-col focus:outline-none">
         <section className="mx-auto grid w-full max-w-6xl items-start gap-10 px-4 pb-16 pt-8 sm:pt-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           <div className="flex flex-col gap-5 lg:pt-6">
             <h1 className="text-4xl font-bold leading-tight tracking-tight sm:text-5xl">
@@ -63,9 +65,9 @@ export default function Home() {
             <HeroDemo />
           </div>
         </section>
-      </div>
 
-      <main className="mx-auto flex w-full max-w-6xl flex-col gap-20 px-4 py-20">
+        <div className="flex-1 border-t border-rule bg-paper">
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-20 px-4 py-20">
 
         <section aria-labelledby="how" className="flex flex-col gap-6">
           <h2 id="how" className="text-2xl font-semibold">
@@ -127,7 +129,9 @@ export default function Home() {
             ))}
           </ul>
         </section>
+        </div>
+        </div>
       </main>
-    </>
+    </div>
   );
 }
