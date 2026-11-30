@@ -179,3 +179,11 @@ Verdict: TRUE, and the citation is the right chunk.
 Nuances the answer leaves out: the reset is to 1 (not 0), and the counter is per thread (_thread_local).
 Also, handle_401 runs first and already resets the counter to 1 for any non-4xx response (auth.py:282-284),
 so on a 3xx the redirect hook sets a value that is already 1. The claim is still accurate.
+
+# Step 8.1e: open check (2026-11-30)
+
+Committed as f24573c before its browser check ran against the restarted API (my mistake: the
+check and the commit were one command). The API was restarted afterwards and serves the 8.1a
+fields. Delete, add and refresh in the dashboard are NOT yet used in the browser (repo 4 unchanged,
+newest job 14). To check in 8.1g: delete and re-add AA7696/AI-Powered-Investor-Inteligence-Platform
+(new repo id, a new "indexed 52 chunks" job), refresh it (new "unchanged 52" job), add a duplicate.
