@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.ratelimit import AUTH_ATTEMPTS_PER_MINUTE, QUESTIONS_PER_MINUTE
+from tests.conftest import TEST_INVITE_CODE
 
 MISSING_REPO = {"repo_id": 999999, "question": "What does Session.mount do?"}
 
@@ -72,9 +73,9 @@ def test_sixth_login_attempt_in_a_minute_is_refused(client, signup_and_login):
 
 def test_signup_counts_toward_the_same_limit(client):
     for i in range(AUTH_ATTEMPTS_PER_MINUTE):
-        body = {"email": f"user{i}@example.com", "password": "password123"}
+        body = {"email": f"user{i}@example.com", "password": "password123", "invite_code": TEST_INVITE_CODE}
         assert client.post("/signup", json=body).status_code == 201
-    assert_limited(client.post("/signup", json={"email": "late@example.com", "password": "password123"}), "Too many attempts")
+    assert_limited(client.post("/signup", json={"email": "late@example.com", "password": "password123", "invite_code": TEST_INVITE_CODE}), "Too many attempts")
 
 
 @pytest.fixture

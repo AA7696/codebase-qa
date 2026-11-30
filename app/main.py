@@ -1,5 +1,7 @@
+import hmac
 import json
 import logging
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -106,11 +108,13 @@ class AskResponse(BaseModel):
 class SignupRequest(BaseModel):
     email: str = Field(min_length=3, max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     password: str = Field(min_length=8, max_length=128)
+    invite_code: str = Field(default="", max_length=200)
 
 
 class UserOut(BaseModel):
     id: int
     email: str
+    is_demo: bool = False
 
 
 class RepoOut(BaseModel):
@@ -139,6 +143,12 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+def no_demo_changes(user: User = Depends(get_current_user)) -> None:
+    """The shared demo account may ask questions but not change repositories."""
+    if user.is_demo:
+        raise HTTPException(status_code=403, detail="The demo account cannot change repositories.")
 
 
 def limit_questions(user: User = Depends(get_current_user)) -> None:
@@ -176,6 +186,13 @@ def health():
     dependencies=[Depends(limit_auth_attempts)],
 )
 def signup(body: SignupRequest, db: Session = Depends(get_db)):
+    # Sign-up is by invitation (Step 8.3c). With no INVITE_CODE configured it is closed, so
+    # forgetting the setting on a server can never open it to everyone.
+    invite_code = os.environ.get("INVITE_CODE", "")
+    if not invite_code:
+        raise HTTPException(status_code=403, detail="Sign-up is closed.")
+    if not hmac.compare_digest(body.invite_code.strip().encode(), invite_code.encode()):
+        raise HTTPException(status_code=403, detail="That invite code is not valid.")
     email = body.email.strip().lower()
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(status_code=409, detail="Email already registered")
@@ -187,7 +204,7 @@ def signup(body: SignupRequest, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=409, detail="Email already registered")
     db.refresh(user)
-    return UserOut(id=user.id, email=user.email)
+    return UserOut(id=user.id, email=user.email, is_demo=user.is_demo)
 
 
 @app.post("/login", response_model=TokenOut, dependencies=[Depends(limit_auth_attempts)])
@@ -205,7 +222,7 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
 
 @app.get("/me", response_model=UserOut)
 def me(user: User = Depends(get_current_user)):
-    return UserOut(id=user.id, email=user.email)
+    return UserOut(id=user.id, email=user.email, is_demo=user.is_demo)
 
 
 @app.get("/repos", response_model=list[RepoOut])
@@ -228,7 +245,7 @@ def list_repos(user: User = Depends(get_current_user), db: Session = Depends(get
     ]
 
 
-@app.delete("/repos/{repo_id}", status_code=status.HTTP_204_NO_CONTENT)
+@app.delete("/repos/{repo_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(no_demo_changes)])
 def delete_repo(repo_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     repo = db.scalar(select(Repo).where(Repo.id == repo_id, Repo.user_id == user.id))
     if repo is None:
@@ -347,7 +364,7 @@ class JobOut(BaseModel):
     finished_at: datetime | None
 
 
-@app.post("/repos", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
+@app.post("/repos", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(no_demo_changes)])
 def add_repo_by_url(
     body: AddRepoRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
@@ -397,7 +414,7 @@ def get_job(job_id: int, user: User = Depends(get_current_user), db: Session = D
         raise HTTPException(status_code=404, detail="Job not found")
     return job
 
-@app.post("/repos/{repo_id}/refresh", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
+@app.post("/repos/{repo_id}/refresh", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(no_demo_changes)])
 def refresh_repo_endpoint(
     repo_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):

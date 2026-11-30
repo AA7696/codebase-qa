@@ -6,12 +6,14 @@ import useSWR from "swr";
 import { ActivityList } from "@/components/dashboard/activity-list";
 import { AddRepoForm } from "@/components/dashboard/add-repo-form";
 import { RepoList } from "@/components/dashboard/repo-list";
-import { fetcher, isActive, type Job, type Repo } from "@/lib/client/api";
+import { fetcher, isActive, type Job, type Me, type Repo } from "@/lib/client/api";
 
 /** Jobs are checked every 5 seconds, but only while one is waiting or indexing. */
 const POLL_MS = 5000;
 
 export function Dashboard() {
+  const me = useSWR<Me>("me", fetcher);
+  const isDemo = me.data?.is_demo ?? false;
   const repos = useSWR<Repo[]>("repos", fetcher);
   const hadActive = useRef(false);
   const jobs = useSWR<Job[]>("jobs", fetcher, {
@@ -38,13 +40,22 @@ export function Dashboard() {
           <h1 id="repos-heading" className="text-2xl font-semibold">
             Repositories
           </h1>
-          <p className="text-sm">Public GitHub repositories with Python code, up to 5.</p>
+          {!isDemo && <p className="text-sm">Public GitHub repositories with Python code, up to 5.</p>}
         </div>
-        <AddRepoForm onJobStarted={onJobStarted} />
+        {isDemo ? (
+          <p className="max-w-[65ch] rounded-md border border-edge px-3 py-2 text-sm leading-6">
+            This is a shared demo account. You can ask questions about its repositories, but not add, refresh or
+            delete them.
+          </p>
+        ) : (
+          // Shown only once /me has loaded, so the demo account never sees it flash.
+          me.data && <AddRepoForm onJobStarted={onJobStarted} />
+        )}
         <RepoList
           repos={repos.data}
           jobs={jobs.data ?? []}
           error={repos.error?.message}
+          readOnly={isDemo || !me.data}
           onJobStarted={onJobStarted}
           onRepoDeleted={onRepoDeleted}
         />

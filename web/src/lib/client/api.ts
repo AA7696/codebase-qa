@@ -3,6 +3,8 @@
  * Types mirror the API's response models in app/main.py.
  */
 
+export type Me = { id: number; email: string; is_demo: boolean };
+
 export type Repo = {
   id: number;
   name: string;

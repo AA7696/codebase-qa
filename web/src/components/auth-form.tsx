@@ -52,7 +52,11 @@ export function AuthForm({ mode }: { mode: Mode }) {
       const response = await fetch(c.action, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
+        body: JSON.stringify({
+          email: form.get("email"),
+          password: form.get("password"),
+          ...(mode === "signup" ? { invite_code: form.get("invite_code") } : {}),
+        }),
       });
       if (response.ok) {
         router.push("/dashboard");
@@ -106,6 +110,23 @@ export function AuthForm({ mode }: { mode: Mode }) {
           </p>
         )}
       </div>
+
+      {mode === "signup" && (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="invite-code">Invite code</Label>
+          <Input
+            id="invite-code"
+            name="invite_code"
+            autoComplete="off"
+            required
+            maxLength={200}
+            aria-describedby="invite-hint"
+          />
+          <p id="invite-hint" className="text-sm">
+            Sign-up is by invitation. Ask the owner for a code.
+          </p>
+        </div>
+      )}
 
       {/* role="alert" makes screen readers announce the message when it appears. */}
       <p role="alert" className="min-h-6 text-sm font-medium">

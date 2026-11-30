@@ -23,6 +23,10 @@ os.environ["DATABASE_URL"] = _test_url.render_as_string(hide_password=False)
 TEST_REDIS_URL = "redis://127.0.0.1:6379/15"
 os.environ["REDIS_URL"] = TEST_REDIS_URL
 
+# Sign-up is by invitation (Step 8.3c); tests sign up with this code.
+TEST_INVITE_CODE = "test-invite-code"
+os.environ["INVITE_CODE"] = TEST_INVITE_CODE
+
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
@@ -98,7 +102,8 @@ def signup_and_login(client):
     """Returns a function: sign up a user through the API and get their auth header."""
 
     def _signup_and_login(email: str, password: str = "password123") -> dict:
-        assert client.post("/signup", json={"email": email, "password": password}).status_code == 201
+        body = {"email": email, "password": password, "invite_code": TEST_INVITE_CODE}
+        assert client.post("/signup", json=body).status_code == 201
         response = client.post("/login", data={"username": email, "password": password})
         assert response.status_code == 200
         return {"Authorization": f"Bearer {response.json()['access_token']}"}

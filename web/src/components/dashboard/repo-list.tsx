@@ -16,11 +16,13 @@ type Props = {
   repos: Repo[] | undefined;
   jobs: Job[];
   error: string | undefined;
+  /** The demo account (or /me not loaded yet): no Refresh or Delete. */
+  readOnly: boolean;
   onJobStarted: () => void;
   onRepoDeleted: () => void;
 };
 
-export function RepoList({ repos, jobs, error, onJobStarted, onRepoDeleted }: Props) {
+export function RepoList({ repos, jobs, error, readOnly, onJobStarted, onRepoDeleted }: Props) {
   const [deleting, setDeleting] = useState<Repo | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
 
@@ -104,6 +106,7 @@ export function RepoList({ repos, jobs, error, onJobStarted, onRepoDeleted }: Pr
                 </span>
               </div>
               <StatusBadge kind={busy ? "updating" : "ready"} />
+              {!readOnly && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="sm" className="w-8 px-0" aria-label={`Actions for ${repo.name}`}>
@@ -119,6 +122,7 @@ export function RepoList({ repos, jobs, error, onJobStarted, onRepoDeleted }: Pr
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              )}
             </li>
           );
         })}
