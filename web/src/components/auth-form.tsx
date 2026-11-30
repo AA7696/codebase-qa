@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -29,8 +29,15 @@ const copy = {
   },
 } as const;
 
+/** Why the person was sent to log in (set by the dashboard's session check). */
+const reasons: Record<string, string> = {
+  required: "Log in to see your dashboard.",
+  expired: "Your session has ended. Log in again.",
+};
+
 export function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
+  const reason = reasons[useSearchParams().get("reason") ?? ""];
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -62,6 +69,9 @@ export function AuthForm({ mode }: { mode: Mode }) {
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-5">
+      {mode === "login" && reason && (
+        <p className="rounded-md border border-edge px-3 py-2 text-sm">{reason}</p>
+      )}
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="email">Email</Label>
         <Input id="email" name="email" type="email" autoComplete="email" required maxLength={255} />
