@@ -139,3 +139,43 @@ DEFAULT_REDIRECT_LIMIT in Session.__init__). Idea (untested): only add a constan
 6.6 streaming (SSE): /ask/stream sends sources, token, done, error events. One run each, redirects question:
 sources 0.8 s, first words 10.5 s, finished 16.3 s (584 pieces); non-streaming /ask 25.6 s (different generation, not a fair comparison).
 Retrieval is under a second; the wait is the reasoning model. Idea for Step 8: concise-answer instruction, measured with the eval set.
+
+# Step 8.0d: Step 7.4 refresh checks by hand (2026-11-30)
+
+Repo: AA7696/AI-Powered-Investor-Inteligence-Platform (22 .py files, 7 empty __init__.py), user test@example.com,
+real database, API + worker running, scripts/step8_refresh_check.py. All four matched the prediction.
+
+| Step | Change pushed | Commit | Job | Summary | Chunks / files |
+|---|---|---|---|---|---|
+| 1 add | none | abf6747 | 11, 8 s | indexed 54 chunks | 54 / 15 |
+| 2 one line | ask.py line 21 inside main (15-23), no lines added | 733048a | 12, 4 s | unchanged 53, moved 0, added 1, removed 1 | 54 / 15 |
+| 3 delete file | extract.py (docstring + main = 2 chunks) | ca40256 | 13, 4 s | unchanged 52, moved 0, added 0, removed 2 | 52 / 14 |
+| 4 no change | none | ca40256 | 14, 4 s | unchanged 52, moved 0, added 0, removed 0 | 52 / 14 |
+
+Step 2: only ask.py main got a new row (id 769, has the new line, 1 piece); docstring and QUESTIONS kept ids 721, 722.
+Step 3: no extract.py chunks left, 0 orphan pieces in the whole database (ON DELETE CASCADE works).
+Not covered: a change that adds lines (expected "moved" for the functions below it in the same file).
+
+# Step 8.0e: memory of the API and worker (Windows, 2026-11-30)
+
+Both warm: the worker had run jobs 11-14, the API had answered /ask. Read by PID (Get-Process), uv launcher rows excluded (~1 MB each).
+
+| Process | Working set now | Peak working set | Private commit |
+|---|---|---|---|
+| API (uvicorn app.main:app) | 121 MB | 579 MB | 1,869 MB |
+| Worker (app.worker) | 33 MB | 697 MB | 2,038 MB |
+
+Peak working set is the number to size by: about 1.3 GB for both, before Postgres, Redis, Next.js and Caddy.
+"Now" is low because Windows trims idle processes. Private commit is reserved address space, mostly PyTorch (not all used).
+Caveat: Windows with the default PyTorch build; Linux containers with CPU-only PyTorch may differ. Re-measure in 8.5e.
+
+# Step 8.0f: hand check of the HTTPDigestAuth redirect claim (2026-11-30)
+
+Claim (row 43, "How does HTTPDigestAuth respond to a 401?"): "On redirects, the redirect hook resets the
+num_401_calls counter. [2]". Chunk [2] = HTTPDigestAuth.handle_redirect, auth.py:268-271.
+Verdict: TRUE, and the citation is the right chunk.
+- auth.py:268-271: handle_redirect sets self._thread_local.num_401_calls = 1 when r.is_redirect.
+- auth.py:339-340: __call__ registers handle_401 and then handle_redirect as response hooks.
+Nuances the answer leaves out: the reset is to 1 (not 0), and the counter is per thread (_thread_local).
+Also, handle_401 runs first and already resets the counter to 1 for any non-4xx response (auth.py:282-284),
+so on a 3xx the redirect hook sets a value that is already 1. The claim is still accurate.
