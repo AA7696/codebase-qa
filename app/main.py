@@ -55,6 +55,13 @@ app.include_router(webhook_router)
 logger = logging.getLogger("app")
 
 
+def log_tokens(endpoint: str, repo_id: int, usage: dict | None) -> None:
+    if usage:
+        logger.info("%s: tokens prompt=%s completion=%s (repo %s)", endpoint, usage["prompt"], usage["completion"], repo_id)
+    else:
+        logger.warning("%s: the model reported no token usage (repo %s)", endpoint, repo_id)
+
+
 def sse(event: dict) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
@@ -243,6 +250,7 @@ def ask_question(
         )
 
     result = answer_question(db, repo.id, body.question)
+    log_tokens("ask", repo.id, result.get("usage"))
     is_refused = refused(result["answer"])
     answer_cache.store(repo.id, repo.commit_sha, body.question, result["answer"], result["sources"], is_refused)
     response.headers["X-Cache"] = "MISS"
@@ -282,14 +290,16 @@ def ask_stream(
     def events():
         yield sse({"type": "sources", "sources": sources})
         text = ""
+        usage: dict = {}
         try:
-            for piece in stream_answer(messages):
+            for piece in stream_answer(messages, usage):
                 text += piece
                 yield sse({"type": "token", "text": piece})
         except Exception:
             logger.exception("streaming the answer failed")
             yield sse({"type": "error", "message": "The model call failed. Try again."})
             return  # errors are never cached
+        log_tokens("ask/stream", repo_id, usage or None)
         is_refused = refused(text)
         answer_cache.store(repo_id, commit_sha, body.question, text, sources, is_refused)
         yield sse({"type": "done", "refused": is_refused})

@@ -9,46 +9,8 @@ import json
 import pytest
 
 from app.db import SessionLocal
-from app.models import Repo, User
-
-SOURCES = [{"file": "src/requests/sessions.py", "name": "Session.mount", "start": 1, "end": 2, "via": "search"}]
-ANSWER = "It registers an adapter [1]."
-
-
-@pytest.fixture
-def fake_model(monkeypatch):
-    """Fake retrieval and model. calls["model"] counts model calls (both endpoints)."""
-    from app import main
-
-    calls = {"model": 0, "answer": ANSWER}
-
-    def answer_question(db, repo_id, question):
-        calls["model"] += 1
-        return {"answer": calls["answer"], "sources": SOURCES}
-
-    def prepare_answer(db, repo_id, question):
-        return [{"role": "user", "content": question}], SOURCES
-
-    def stream_answer(messages):
-        calls["model"] += 1
-        yield from calls["answer"].split(" ")[:1]
-        yield " " + " ".join(calls["answer"].split(" ")[1:])
-
-    monkeypatch.setattr(main, "answer_question", answer_question)
-    monkeypatch.setattr(main, "prepare_answer", prepare_answer)
-    monkeypatch.setattr(main, "stream_answer", stream_answer)
-    return calls
-
-
-@pytest.fixture
-def owner(signup_and_login):
-    headers = signup_and_login("a@example.com")
-    with SessionLocal() as db:
-        user = db.query(User).filter_by(email="a@example.com").one()
-        repo = Repo(user_id=user.id, name="psf/requests", url="https://github.com/psf/requests", commit_sha="a" * 40)
-        db.add(repo)
-        db.commit()
-        return {"headers": headers, "repo_id": repo.id}
+from app.models import Repo
+from tests.conftest import ANSWER, SOURCES
 
 
 def ask(client, owner, question="What does Session.mount do?"):
@@ -122,7 +84,7 @@ def test_ask_and_stream_share_the_cache(client, owner, fake_model):
 def test_a_failed_stream_is_not_cached(client, owner, fake_model, monkeypatch):
     from app import main
 
-    def broken(messages):
+    def broken(messages, usage=None):
         fake_model["model"] += 1
         yield "partial"
         raise RuntimeError("model down")

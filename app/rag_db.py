@@ -85,15 +85,29 @@ def prepare_answer(db: Session, repo_id: int, question: str) -> tuple[list[dict]
     return messages, sources
 
 
+def _usage(usage) -> dict | None:
+    """{"prompt", "completion"} token counts from an OpenAI usage object, if there is one."""
+    if usage is None:
+        return None
+    return {"prompt": usage.prompt_tokens, "completion": usage.completion_tokens}
+
+
 def answer_question(db: Session, repo_id: int, question: str) -> dict:
     messages, sources = prepare_answer(db, repo_id, question)
     response = client.chat.completions.create(model=llm_model, messages=messages)
-    return {"answer": response.choices[0].message.content, "sources": sources}
+    return {"answer": response.choices[0].message.content, "sources": sources, "usage": _usage(response.usage)}
 
 
-def stream_answer(messages: list[dict]) -> Iterator[str]:
-    """Pieces of the answer text as the model writes them. Does not use the database."""
-    stream = client.chat.completions.create(model=llm_model, messages=messages, stream=True)
+def stream_answer(messages: list[dict], usage: dict | None = None) -> Iterator[str]:
+    """Pieces of the answer text as the model writes them. Does not use the database.
+
+    If a dict is passed as `usage`, it receives the token counts from the stream's last event.
+    """
+    stream = client.chat.completions.create(
+        model=llm_model, messages=messages, stream=True, stream_options={"include_usage": True}
+    )
     for chunk in stream:
+        if usage is not None and chunk.usage is not None:
+            usage.update(_usage(chunk.usage))
         if chunk.choices and chunk.choices[0].delta.content:
             yield chunk.choices[0].delta.content

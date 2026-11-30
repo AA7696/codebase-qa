@@ -104,3 +104,52 @@ def signup_and_login(client):
         return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
     return _signup_and_login
+
+
+# A fake model and a user with an indexed repo, shared by the cache and budget tests.
+
+SOURCES = [{"file": "src/requests/sessions.py", "name": "Session.mount", "start": 1, "end": 2, "via": "search"}]
+ANSWER = "It registers an adapter [1]."
+
+
+@pytest.fixture
+def fake_model(monkeypatch):
+    """Fake retrieval and model. calls["model"] counts model calls (both endpoints); each
+    call reports calls["usage"] tokens (2,500 by default, like a real answer)."""
+    from app import main
+
+    calls = {"model": 0, "answer": ANSWER, "usage": {"prompt": 2000, "completion": 500}}
+
+    def answer_question(db, repo_id, question):
+        calls["model"] += 1
+        return {"answer": calls["answer"], "sources": SOURCES, "usage": dict(calls["usage"])}
+
+    def prepare_answer(db, repo_id, question):
+        return [{"role": "user", "content": question}], SOURCES
+
+    def stream_answer(messages, usage=None):
+        calls["model"] += 1
+        if usage is not None:
+            usage.update(calls["usage"])
+        yield from calls["answer"].split(" ")[:1]
+        yield " " + " ".join(calls["answer"].split(" ")[1:])
+
+    monkeypatch.setattr(main, "answer_question", answer_question)
+    monkeypatch.setattr(main, "prepare_answer", prepare_answer)
+    monkeypatch.setattr(main, "stream_answer", stream_answer)
+    return calls
+
+
+@pytest.fixture
+def owner(signup_and_login):
+    """A signed-up user (a@example.com) with one indexed repo at a known commit."""
+    from app.db import SessionLocal
+    from app.models import Repo, User
+
+    headers = signup_and_login("a@example.com")
+    with SessionLocal() as db:
+        user = db.query(User).filter_by(email="a@example.com").one()
+        repo = Repo(user_id=user.id, name="psf/requests", url="https://github.com/psf/requests", commit_sha="a" * 40)
+        db.add(repo)
+        db.commit()
+        return {"headers": headers, "repo_id": repo.id, "user_id": user.id}
