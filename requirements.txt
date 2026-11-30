@@ -1,14 +1,24 @@
-sentence-transformers
-openai
-python-dotenv
-rank-bm25
-fastapi
-uvicorn
-psycopg[binary]
-pgvector
-sqlalchemy
-alembic
-pwdlib[argon2]
-python-multipart
-pyjwt
-redis
+# Pinned to the versions the tests and evaluations ran on (Step 8.5a, Python 3.10).
+# PyTorch is the CPU build: Docker and CI install it first from the PyTorch CPU index.
+sentence-transformers==6.3.0
+openai==3.59.0
+python-dotenv==1.2.4
+rank-bm25==0.2.2
+fastapi==0.162.5
+uvicorn==0.54.0
+psycopg[binary]==3.3.9
+pgvector==0.5.1
+sqlalchemy==2.0.58
+alembic==1.20.1
+pwdlib[argon2]==0.3.1
+python-multipart==0.0.32
+pyjwt==2.15.1
+redis==8.1.0
+
+# The libraries that decide the embeddings, pinned so CI scores match local ones.
+torch==2.14.1
+transformers==5.20.2
+tokenizers==0.23.3
+huggingface-hub==2.4.0
+safetensors==0.8.0
+numpy==2.2.6
