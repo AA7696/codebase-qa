@@ -19,6 +19,10 @@ _real_url = make_url(os.environ["DATABASE_URL"].replace("postgresql://", "postgr
 _test_url = _real_url.set(database=TEST_DB_NAME)
 os.environ["DATABASE_URL"] = _test_url.render_as_string(hide_password=False)
 
+# Tests use Redis database 15, so they never touch the app's cache and limits in database 0.
+TEST_REDIS_URL = "redis://127.0.0.1:6379/15"
+os.environ["REDIS_URL"] = TEST_REDIS_URL
+
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
@@ -39,6 +43,31 @@ def test_database():
     _recreate_test_database()
     command.upgrade(Config("alembic.ini"), "head")
     yield
+
+
+@pytest.fixture(autouse=True)
+def clean_redis():
+    """Empty the test Redis database after each test (if Redis is running)."""
+    yield
+    import redis
+
+    try:
+        redis.Redis.from_url(TEST_REDIS_URL, socket_connect_timeout=0.5).flushdb()
+    except redis.RedisError:
+        pass
+
+
+@pytest.fixture
+def redis_down(monkeypatch):
+    """Point the app at a port where nothing listens, as if Redis had stopped."""
+    import redis
+
+    from app import cache
+
+    dead = redis.Redis.from_url(
+        "redis://127.0.0.1:1/0", socket_connect_timeout=0.2, socket_timeout=0.2, decode_responses=True
+    )
+    monkeypatch.setattr(cache, "_client", dead)
 
 
 @pytest.fixture(autouse=True)

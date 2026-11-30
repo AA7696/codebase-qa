@@ -16,5 +16,20 @@ services:
       timeout: 3s
       retries: 10
 
+  # Rate limits and the answer cache (Step 8.2). Nothing here needs to survive a restart,
+  # so saving to disk is off. Memory is capped; every key has an expiry, so when full,
+  # Redis drops the least recently used of those first.
+  redis:
+    image: redis:7.4-alpine
+    container_name: codebase-qa-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "volatile-lru"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   pgdata:

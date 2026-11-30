@@ -1,5 +1,6 @@
 import json
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime
 
 from fastapi.responses import StreamingResponse
@@ -18,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.cache import redis_is_up
 from app.db import get_db
 from app.models import Repo, User
 from app.rag_db import answer_question, prepare_answer, refused, stream_answer
@@ -29,7 +31,16 @@ from app.security import (
     verify_password,
 )
 
-app = FastAPI(title="Codebase Q&A")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if redis_is_up():
+        logger.info("redis: connected")
+    else:
+        logger.warning("redis: not reachable; questions work without the cache and rate limits")
+    yield
+
+
+app = FastAPI(title="Codebase Q&A", lifespan=lifespan)
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
 
 app.include_router(webhook_router)
@@ -100,7 +111,8 @@ def get_current_user(
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    # The API works without Redis (no cache, no rate limits), so status stays "ok" either way.
+    return {"status": "ok", "redis": "up" if redis_is_up() else "down"}
 
 
 @app.post("/signup", response_model=UserOut, status_code=status.HTTP_201_CREATED)
