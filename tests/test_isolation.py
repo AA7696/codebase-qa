@@ -12,17 +12,10 @@ from app.db import SessionLocal
 from app.models import IndexJob, Repo, User
 
 
-def signup_and_login(client, email: str, password: str = "password123") -> dict:
-    assert client.post("/signup", json={"email": email, "password": password}).status_code == 201
-    response = client.post("/login", data={"username": email, "password": password})
-    assert response.status_code == 200
-    return {"Authorization": f"Bearer {response.json()['access_token']}"}
-
-
 @pytest.fixture
-def two_users(client):
-    a = signup_and_login(client, "a@example.com")
-    b = signup_and_login(client, "b@example.com")
+def two_users(client, signup_and_login):
+    a = signup_and_login("a@example.com")
+    b = signup_and_login("b@example.com")
     with SessionLocal() as db:
         user_a = db.query(User).filter_by(email="a@example.com").one()
         repo = Repo(user_id=user_a.id, name="psf/requests", url="https://github.com/psf/requests")

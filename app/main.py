@@ -1,12 +1,13 @@
 import json
 import logging
+from datetime import datetime
 
 from fastapi.responses import StreamingResponse
 from app.webhooks import router as webhook_router
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
-from app.models import IndexJob, Repo, User
+from sqlalchemy import delete, func, select
+from app.models import Chunk, IndexJob, Repo, User
 
 from app.repos import MAX_REPOS_PER_USER, parse_github_url
 
@@ -72,6 +73,10 @@ class UserOut(BaseModel):
 class RepoOut(BaseModel):
     id: int
     name: str
+    url: str | None
+    commit_sha: str | None
+    chunk_count: int
+    created_at: datetime
 
 
 class TokenOut(BaseModel):
@@ -134,8 +139,41 @@ def me(user: User = Depends(get_current_user)):
 
 @app.get("/repos", response_model=list[RepoOut])
 def list_repos(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    repos = db.scalars(select(Repo).where(Repo.user_id == user.id).order_by(Repo.id)).all()
-    return [RepoOut(id=r.id, name=r.name) for r in repos]
+    chunk_counts = (
+        select(Chunk.repo_id, func.count().label("n")).group_by(Chunk.repo_id).subquery()
+    )
+    rows = db.execute(
+        select(Repo, func.coalesce(chunk_counts.c.n, 0))
+        .outerjoin(chunk_counts, chunk_counts.c.repo_id == Repo.id)
+        .where(Repo.user_id == user.id)
+        .order_by(Repo.id)
+    ).all()
+    return [
+        RepoOut(
+            id=r.id, name=r.name, url=r.url, commit_sha=r.commit_sha,
+            chunk_count=n, created_at=r.created_at,
+        )
+        for r, n in rows
+    ]
+
+
+@app.delete("/repos/{repo_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_repo(repo_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    repo = db.scalar(select(Repo).where(Repo.id == repo_id, Repo.user_id == user.id))
+    if repo is None:
+        raise HTTPException(status_code=404, detail="Repo not found")
+    busy = db.scalar(
+        select(IndexJob).where(IndexJob.repo_id == repo.id, IndexJob.status.in_(["queued", "running"]))
+    )
+    if busy:
+        # A running worker would otherwise write chunks for a repo that no longer exists.
+        raise HTTPException(
+            status_code=409, detail="This repo is being updated. Try again when the job finishes."
+        )
+    # The database deletes its chunks and their pieces (ON DELETE CASCADE).
+    # Its old jobs stay in the activity list, with repo_id set to NULL.
+    db.execute(delete(Repo).where(Repo.id == repo.id))
+    db.commit()
 
 
 @app.post("/ask", response_model=AskResponse)
@@ -195,6 +233,8 @@ class JobOut(BaseModel):
     error: str | None
     summary: str | None
     repo_id: int | None
+    created_at: datetime
+    finished_at: datetime | None
 
 
 @app.post("/repos", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
@@ -224,6 +264,20 @@ def add_repo_by_url(
     db.commit()
     db.refresh(job)
     return job  # a separate worker process picks it up
+
+
+RECENT_JOBS = 20
+
+
+@app.get("/jobs", response_model=list[JobOut])
+def list_jobs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """The user's most recent index jobs, newest first, for the activity list."""
+    return db.scalars(
+        select(IndexJob)
+        .where(IndexJob.user_id == user.id)
+        .order_by(IndexJob.created_at.desc(), IndexJob.id.desc())
+        .limit(RECENT_JOBS)
+    ).all()
 
 
 @app.get("/jobs/{job_id}", response_model=JobOut)

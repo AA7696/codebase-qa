@@ -62,3 +62,16 @@ def client(test_database):
 
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def signup_and_login(client):
+    """Returns a function: sign up a user through the API and get their auth header."""
+
+    def _signup_and_login(email: str, password: str = "password123") -> dict:
+        assert client.post("/signup", json={"email": email, "password": password}).status_code == 201
+        response = client.post("/login", data={"username": email, "password": password})
+        assert response.status_code == 200
+        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+    return _signup_and_login
