@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+/* Dark mode follows the "dark" class that next-themes puts on <html>. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Colours from the design doc ("Design direction"). */
+:root {
+  --paper: #f6f7f9;
+  --ink: #161b26;
+  --rule: #d9dde5; /* hairlines between sections */
+  --edge: #858e9e; /* borders of controls (inputs, secondary buttons): 3.1:1 on paper */
+  --link: #3446c9;
+  --marker: #ffe066; /* only where code is cited, never decoration */
+}
+
+/*
+ * Dark mode. Background from the design doc; the others chosen and approved in Step 8.1b.
+ * Contrast on #0f131c: ink 15.3:1, link 8.3:1, edge 3.1:1, ink on the cited-line
+ * highlight (marker at 60%) 6.9:1.
+ */
+.dark {
+  --paper: #0f131c;
+  --ink: #e6e9ef;
+  --rule: #2e3646;
+  --edge: #5a6478;
+  --link: #9aa8ff;
+  --marker: #8a7330; /* muted gold */
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-rule: var(--rule);
+  --color-edge: var(--edge);
+  --color-link: var(--link);
+  --color-marker: var(--marker);
+  --font-sans: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
