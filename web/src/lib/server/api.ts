@@ -39,20 +39,48 @@ export function sameOrigin(request: NextRequest): boolean {
   }
 }
 
-export function jsonError(status: number, error: string): Response {
-  return Response.json({ error }, { status });
+export function jsonError(status: number, error: string, headers?: HeadersInit): Response {
+  return Response.json({ error }, { status, headers });
 }
 
-/** Log in against the API. Returns the token, null for wrong credentials, or throws if unreachable. */
-export async function apiLogin(email: string, password: string): Promise<string | null> {
+/**
+ * The visitor's IP, to pass to the API for its per-IP login limit. The last entry of
+ * X-Forwarded-For is the one added by the closest proxy (Caddy in production), so it is the
+ * hardest to fake. With no proxy in front (local development), Next.js fills the header with
+ * the connecting address only if the browser did not send one itself.
+ */
+export function visitorIp(request: NextRequest): string | null {
+  const chain = request.headers.get("x-forwarded-for");
+  const last = chain?.split(",").pop()?.trim();
+  return last || null;
+}
+
+export function forwardedFor(request: NextRequest): Record<string, string> {
+  const ip = visitorIp(request);
+  return ip ? { "X-Forwarded-For": ip } : {};
+}
+
+/** The API's 429 ("Too many attempts. Try again in N seconds."), passed on with Retry-After. */
+export async function tooManyRequests(response: Response): Promise<Response> {
+  const data = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+  const message = typeof data?.detail === "string" ? data.detail : "Too many attempts. Try again in a minute.";
+  const retryAfter = response.headers.get("retry-after");
+  return jsonError(429, message, retryAfter ? { "Retry-After": retryAfter } : undefined);
+}
+
+export type LoginResult = { token: string } | { wrong: true } | { limited: Response };
+
+/** Log in against the API. Throws only if the API cannot be reached or answers unexpectedly. */
+export async function apiLogin(email: string, password: string, request: NextRequest): Promise<LoginResult> {
   const response = await fetch(`${API_URL}/login`, {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...forwardedFor(request) },
     body: new URLSearchParams({ username: email, password }),
     cache: "no-store",
   });
-  if (response.status === 401) return null;
+  if (response.status === 401) return { wrong: true };
+  if (response.status === 429) return { limited: await tooManyRequests(response) };
   if (!response.ok) throw new Error(`login failed with ${response.status}`);
   const data = (await response.json()) as { access_token: string };
-  return data.access_token;
+  return { token: data.access_token };
 }

@@ -4,10 +4,13 @@ import type { NextRequest } from "next/server";
 import {
   API_URL,
   apiLogin,
+  forwardedFor,
   jsonError,
+  type LoginResult,
   sameOrigin,
   SESSION_COOKIE,
   sessionCookieOptions,
+  tooManyRequests,
   UNREACHABLE,
 } from "@/lib/server/api";
 
@@ -25,23 +28,28 @@ export async function POST(request: NextRequest) {
   if (password.length < 8) return jsonError(400, "Use at least 8 characters for the password.");
   if (password.length > 128) return jsonError(400, "Use at most 128 characters for the password.");
 
-  let token: string | null;
+  let result: LoginResult;
   try {
     const response = await fetch(`${API_URL}/signup`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...forwardedFor(request) },
       body: JSON.stringify({ email, password }),
       cache: "no-store",
     });
     if (response.status === 409) return jsonError(409, "An account with this email already exists. Log in instead.");
     if (response.status === 422) return jsonError(400, "Check the email and password and try again.");
+    if (response.status === 429) return tooManyRequests(response);
     if (!response.ok) return jsonError(502, UNREACHABLE);
-    token = await apiLogin(email, password);
+    result = await apiLogin(email, password, request);
   } catch {
     return jsonError(502, UNREACHABLE);
   }
-  if (token === null) return jsonError(502, UNREACHABLE); // just created, so this should not happen
+  if ("limited" in result) {
+    // The account exists, but this login was over the limit: say so instead of a generic error.
+    return jsonError(429, "Your account was created. Log in in a minute (too many attempts just now).");
+  }
+  if ("wrong" in result) return jsonError(502, UNREACHABLE); // just created, so this should not happen
 
-  (await cookies()).set(SESSION_COOKIE, token, sessionCookieOptions);
+  (await cookies()).set(SESSION_COOKIE, result.token, sessionCookieOptions);
   return Response.json({ ok: true }, { status: 201 });
 }

@@ -12,7 +12,7 @@ from app.models import Chunk, IndexJob, Repo, User
 
 from app.repos import MAX_REPOS_PER_USER, parse_github_url
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -20,6 +20,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.cache import redis_is_up
+from app.ratelimit import (
+    AUTH_ATTEMPTS_PER_MINUTE,
+    QUESTIONS_PER_MINUTE,
+    client_ip,
+    seconds_until_allowed,
+)
 from app.db import get_db
 from app.models import Repo, User
 from app.rag_db import answer_question, prepare_answer, refused, stream_answer
@@ -109,13 +115,40 @@ def get_current_user(
     return user
 
 
+def limit_questions(user: User = Depends(get_current_user)) -> None:
+    """At most QUESTIONS_PER_MINUTE questions per user, /ask and /ask/stream together."""
+    wait = seconds_until_allowed("ask", str(user.id), QUESTIONS_PER_MINUTE)
+    if wait is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many questions in a short time. Try again in {wait} seconds.",
+            headers={"Retry-After": str(wait)},
+        )
+
+
+def limit_auth_attempts(request: Request) -> None:
+    """At most AUTH_ATTEMPTS_PER_MINUTE login or sign-up attempts per visitor IP."""
+    wait = seconds_until_allowed("auth", client_ip(request), AUTH_ATTEMPTS_PER_MINUTE)
+    if wait is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many attempts. Try again in {wait} seconds.",
+            headers={"Retry-After": str(wait)},
+        )
+
+
 @app.get("/health")
 def health():
     # The API works without Redis (no cache, no rate limits), so status stays "ok" either way.
     return {"status": "ok", "redis": "up" if redis_is_up() else "down"}
 
 
-@app.post("/signup", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@app.post(
+    "/signup",
+    response_model=UserOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limit_auth_attempts)],
+)
 def signup(body: SignupRequest, db: Session = Depends(get_db)):
     email = body.email.strip().lower()
     if db.scalar(select(User).where(User.email == email)):
@@ -131,7 +164,7 @@ def signup(body: SignupRequest, db: Session = Depends(get_db)):
     return UserOut(id=user.id, email=user.email)
 
 
-@app.post("/login", response_model=TokenOut)
+@app.post("/login", response_model=TokenOut, dependencies=[Depends(limit_auth_attempts)])
 def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == form.username.strip().lower()))
     ok = verify_password(form.password, user.password_hash if user else DUMMY_HASH)
@@ -188,7 +221,7 @@ def delete_repo(repo_id: int, user: User = Depends(get_current_user), db: Sessio
     db.commit()
 
 
-@app.post("/ask", response_model=AskResponse)
+@app.post("/ask", response_model=AskResponse, dependencies=[Depends(limit_questions)])
 def ask_question(
     body: AskRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
@@ -203,7 +236,7 @@ def ask_question(
         sources=[Source(**s) for s in result["sources"]],
     )
 
-@app.post("/ask/stream")
+@app.post("/ask/stream", dependencies=[Depends(limit_questions)])
 def ask_stream(
     body: AskRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
