@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# One-time setup of a fresh Ubuntu 24.04 server (Step 8.7a). Run on the server as the
-# default user (ubuntu on Lightsail):   bash deploy/setup-server.sh
+# One-time setup of a fresh Ubuntu 24.04 server (Step 8.7a), on EC2 or any VM. Run on the server as the
+# default user (ubuntu on EC2):   bash deploy/setup-server.sh
 set -euo pipefail
 
 echo "== Updates and packages"
@@ -17,7 +17,7 @@ sudo usermod -aG docker "$USER"
 
 echo "== Firewall: only SSH, HTTP and HTTPS"
 # Docker-published ports bypass ufw, so compose publishes only Caddy's 80 and 443 to the
-# outside; the API and web app listen on 127.0.0.1. Lightsail's own firewall should match.
+# outside; the API and web app listen on 127.0.0.1. The EC2 security group should match.
 sudo ufw default deny incoming
 sudo ufw default allow outgoing
 sudo ufw allow OpenSSH

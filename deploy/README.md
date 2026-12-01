@@ -1,18 +1,27 @@
-# Deploying to AWS Lightsail (Step 8.7)
+# Deploying to AWS EC2 (Step 8.7)
 
 One Ubuntu server runs everything with Docker Compose, behind Caddy for HTTPS. Steps marked
 **(you)** need your AWS account, your domain registrar or your OpenAI account.
 
 Measured memory: about 1.1 GB for all containers after indexing (NOTES.md, Step 8.5e), so pick
-the **4 GB RAM** Lightsail plan; 2 GB would be tight while indexing or building images.
+an instance with **4 GB RAM**; 1 to 2 GB would be tight while indexing or building images.
+(Lightsail would also work, but the account's credits do not cover it.)
 
 ## 1. Create the server (you)
 
-1. Lightsail → Create instance → Linux/Unix → **OS only: Ubuntu 24.04 LTS** → the 4 GB plan.
-2. Under SSH key, create or upload a key and keep the private key safe on your PC.
-3. After it starts: Networking → **Create static IP** and attach it to the instance.
-4. Networking → IPv4 firewall: keep **SSH (22)**, add **HTTP (80)** and **HTTPS (443)**.
-   Remove anything else. (Add 443 UDP too if offered, for HTTP/3; optional.)
+EC2 console, in a region near you (for example Asia Pacific (Mumbai) ap-south-1):
+
+1. **Launch instance.** Name `codebase-qa`. Image: **Ubuntu Server 24.04 LTS, 64-bit (x86)**.
+   Do not pick an Arm (Graviton, `t4g`/`m7g`) type: the images are built and tested on x86.
+2. **Instance type:** 2 vCPU and **4 GB**. If the account is on the Free plan, tick
+   "Free tier eligible" and pick a 4 GB type from that list (for example `c7i-flex.large`);
+   otherwise `t3.medium`.
+3. **Key pair:** create one (RSA, `.pem`), download it and keep it safe. It is the only way in.
+4. **Network settings → Edit**, security group `codebase-qa`, inbound rules:
+   SSH 22 from **My IP**, HTTP 80 from anywhere, HTTPS 443 from anywhere. Nothing else.
+5. **Storage:** 30 GiB **gp3** (images and build cache need room).
+6. Launch. Then **Elastic IPs → Allocate**, and **Associate** it with the instance, so the
+   address never changes (it also survives stopping the instance).
 
 ## 2. Point the domain at it (you)
 
@@ -21,16 +30,16 @@ In GoDaddy: My Products → `codebase-qa.in` → **DNS** (Manage DNS):
 
 | Type | Name | Value | Note |
 |---|---|---|---|
-| A | `@` | the static IP | edit GoDaddy's existing `@` record (it points at a parking page) |
+| A | `@` | the Elastic IP | edit GoDaddy's existing `@` record (it points at a parking page) |
 | CNAME | `www` | `codebase-qa.in` | GoDaddy usually has this already (`www` → `@`); keep it |
 
 Also turn off any GoDaddy **domain forwarding**. Check from your PC (it can take from minutes
-to a few hours): `nslookup codebase-qa.in` and `nslookup www.codebase-qa.in` show the static IP.
+to a few hours): `nslookup codebase-qa.in` and `nslookup www.codebase-qa.in` show the Elastic IP.
 
 ## 3. Prepare the server
 
 ```bash
-ssh -i path/to/key.pem ubuntu@STATIC_IP
+ssh -i path/to/key.pem ubuntu@ELASTIC_IP
 git clone https://github.com/AA7696/codebase-qa.git
 cd codebase-qa
 bash deploy/setup-server.sh        # updates, Docker, firewall (22/80/443), swap
@@ -40,7 +49,7 @@ exit                               # log in again so the docker group applies
 ## 4. Secrets (you), never in git
 
 ```bash
-ssh -i path/to/key.pem ubuntu@STATIC_IP
+ssh -i path/to/key.pem ubuntu@ELASTIC_IP
 cd codebase-qa
 cp .env.example .env
 nano .env       # fill POSTGRES_PASSWORD, OPENAI_API_KEY, OPENAI_MODEL, JWT_SECRET,
@@ -95,14 +104,14 @@ In a repository you index: Settings → Webhooks → Add webhook. Payload URL
 
 ## 9. Updating later
 
-From your PC: `SERVER=ubuntu@STATIC_IP bash deploy/deploy.sh`
+From your PC: `SERVER=ubuntu@ELASTIC_IP bash deploy/deploy.sh`
 
 ## Before it is public (checklist)
 
 - [ ] `https://codebase-qa.in` works with a valid certificate; `http://` and `https://www.` redirect to it
 - [ ] From your PC (not the server), these must all fail to connect:
-      `curl -m 5 http://STATIC_IP:3000`, `:8000`, `:5432`, `:6379`
-- [ ] `sudo ufw status` shows only 22, 80, 443; Lightsail's firewall matches
+      `curl -m 5 http://ELASTIC_IP:3000`, `:8000`, `:5432`, `:6379`
+- [ ] `sudo ufw status` shows only 22, 80, 443; the EC2 security group matches (SSH from your IP only)
 - [ ] `.env` is `chmod 600` and not in git (`git status` is clean)
 - [ ] Sign-up without the invite code is refused; with it, it works
 - [ ] The demo account can ask but not add, refresh or delete repositories
