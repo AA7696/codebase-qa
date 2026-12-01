@@ -217,3 +217,18 @@ Memory in containers (docker stats, after indexing, no question answered, Docker
 api 368 MiB, worker 579 MiB, db 63 MiB, web 41 MiB, redis 7 MiB; about 1.06 GB in total.
 Lower than the Windows peaks in 8.0e (api 579 MB, worker 697 MB). Indexing a much bigger repo, or
 answering, may raise the worker and api; size the server with headroom (decided in 8.7).
+
+# Step 8.7: deployed (2026-12-01)
+
+https://codebase-qa.in on AWS EC2 (c7i-flex.large, 2 vCPU, 4 GB, Ubuntu 26.04.1, region ap-southeast-2,
+30 GB gp3, Elastic IP 3.105.4.49); Lightsail was not covered by the account's Free-plan credits.
+Security group: 22 from the owner's IPv4 only, 80 and 443 from anywhere. ufw: 22/80/443. 2 GB swap.
+DNS at GoDaddy: A @ -> 3.105.4.49, CNAME www -> codebase-qa.in.
+Docker 29.1.3, Compose 2.40.3; all containers up; migrate exited 0.
+Checked from outside: HTTPS with Let's Encrypt certificates for codebase-qa.in and www (until 2027-03-01),
+http -> https (308), www -> apex (301, path kept), HSTS/nosniff/Referrer-Policy headers, pages 200,
+unknown 404, /docs not exposed, ports 3000/8000/5432/6379 closed, wrong invite code 403, foreign Origin 403.
+Owner reports: demo account created, a question answered with citations on the live site.
+Not done: backups (owner chose to skip for now); server-side check of that answer's log line.
+Cost: c7i-flex.large is $0.11072/h (~$80/month) plus disk and IPv4, against $100 of credits: stop the
+instance when not presenting.

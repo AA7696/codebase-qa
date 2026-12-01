@@ -8,7 +8,7 @@ relevant code with hybrid (vector + keyword) search, and lets a model answer onl
 code, saying "I don't know" when the code does not contain the answer. A push to the
 repository re-indexes only the code that changed.
 
-**Live demo:** not deployed yet (deployment files and runbook are ready in [deploy/](deploy/README.md)).
+**Live demo:** [codebase-qa.in](https://codebase-qa.in) (sign-up is by invitation; a read-only demo account is available on request).
 **Demo video:** to be recorded.
 
 ## Measured, not promised
