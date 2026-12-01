@@ -16,8 +16,16 @@ the **4 GB RAM** Lightsail plan; 2 GB would be tight while indexing or building 
 
 ## 2. Point the domain at it (you)
 
-At your registrar, add an **A record**: name `qa` (or `@` for the bare domain), value = the
-static IP. Check from your PC: `nslookup qa.example.dev` shows the static IP.
+The app lives at `https://codebase-qa.in`, and `www.codebase-qa.in` redirects there.
+In GoDaddy: My Products → `codebase-qa.in` → **DNS** (Manage DNS):
+
+| Type | Name | Value | Note |
+|---|---|---|---|
+| A | `@` | the static IP | edit GoDaddy's existing `@` record (it points at a parking page) |
+| CNAME | `www` | `codebase-qa.in` | GoDaddy usually has this already (`www` → `@`); keep it |
+
+Also turn off any GoDaddy **domain forwarding**. Check from your PC (it can take from minutes
+to a few hours): `nslookup codebase-qa.in` and `nslookup www.codebase-qa.in` show the static IP.
 
 ## 3. Prepare the server
 
@@ -52,7 +60,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 ```
 The first build takes several minutes. Caddy gets the certificate on first start; open
-`https://qa.example.dev` and check the padlock.
+`https://codebase-qa.in` and check the padlock.
 
 ## 6. Demo account and data
 
@@ -82,7 +90,7 @@ Until then a lost server loses its backups too.
 ## 8. GitHub webhook (you, optional)
 
 In a repository you index: Settings → Webhooks → Add webhook. Payload URL
-`https://qa.example.dev/webhooks/github`, content type `application/json`, secret = your
+`https://codebase-qa.in/webhooks/github`, content type `application/json`, secret = your
 `GITHUB_WEBHOOK_SECRET`, events: just the push event.
 
 ## 9. Updating later
@@ -91,7 +99,7 @@ From your PC: `SERVER=ubuntu@STATIC_IP bash deploy/deploy.sh`
 
 ## Before it is public (checklist)
 
-- [ ] `https://` works with a valid certificate; `http://` redirects to it
+- [ ] `https://codebase-qa.in` works with a valid certificate; `http://` and `https://www.` redirect to it
 - [ ] From your PC (not the server), these must all fail to connect:
       `curl -m 5 http://STATIC_IP:3000`, `:8000`, `:5432`, `:6379`
 - [ ] `sudo ufw status` shows only 22, 80, 443; Lightsail's firewall matches
