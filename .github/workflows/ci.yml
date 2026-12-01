@@ -101,3 +101,21 @@ jobs:
         run: alembic upgrade head
       - name: Retrieval evaluation (fails below eval_thresholds.json)
         run: python -m scripts.eval_ci
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.21.1"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      # next build also type-checks the whole app.
+      - run: npm run build
