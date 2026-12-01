@@ -1,0 +1,103 @@
+# Tests and the retrieval evaluation on every push and pull request (Step 8.6).
+# The evaluation fails the build if hit@5 or recall@5 drop below eval_thresholds.json.
+# Nothing here calls OpenAI, so the keys are dummies and no secrets are needed.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DATABASE_URL: postgresql://app:ci-password@localhost:5432/codebase_qa
+  REDIS_URL: redis://localhost:6379/0
+  OPENAI_API_KEY: sk-ci-not-used
+  OPENAI_MODEL: not-used-in-ci
+  JWT_SECRET: ci-only-jwt-secret
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: ci-password
+          POSTGRES_DB: codebase_qa
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U app -d codebase_qa"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10.19"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install (PyTorch CPU build first)
+        run: |
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.14.1+cpu
+          pip install -r requirements-dev.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-all-MiniLM-L6-v2-v1
+      - name: Migrate
+        run: alembic upgrade head
+      - name: Tests
+        run: pytest -q
+
+  eval:
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: ci-password
+          POSTGRES_DB: codebase_qa
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U app -d codebase_qa"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10.19"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install (PyTorch CPU build first)
+        run: |
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.14.1+cpu
+          pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-all-MiniLM-L6-v2-v1
+      - name: Migrate
+        run: alembic upgrade head
+      - name: Retrieval evaluation (fails below eval_thresholds.json)
+        run: python -m scripts.eval_ci
