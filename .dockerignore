@@ -1,0 +1,16 @@
+# Keep secrets, local environments, data and the web app out of the Python image.
+.env
+.env.*
+.venv/
+venv/
+.git/
+.github/
+data/
+web/
+tests/
+docs/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+NOTES.md
+*.log
