@@ -1,13 +1,38 @@
+# The whole system (Step 8.5d): database, Redis, migrations, API, indexing worker, web app.
+#
+#   docker compose up -d --build        # everything
+#   docker compose up -d db redis       # only the database and Redis, for local development
+#
+# Secrets and settings come from .env (never committed): POSTGRES_PASSWORD, OPENAI_API_KEY,
+# OPENAI_MODEL, JWT_SECRET, GITHUB_WEBHOOK_SECRET, INVITE_CODE (empty = sign-up closed).
+#
+# This file is what runs on the server: Postgres and Redis publish no ports, and the API and
+# web app listen on 127.0.0.1 only (Caddy, added in Step 8.7, reaches them inside the network).
+# docker-compose.override.yml adds the local-only settings (ports 5433 and 6379).
+
+x-app-image: &app-image
+  build: .
+  image: codebase-qa-api:latest
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD}@db:5432/codebase_qa
+  REDIS_URL: redis://redis:6379/0
+  OPENAI_API_KEY: ${OPENAI_API_KEY}
+  OPENAI_MODEL: ${OPENAI_MODEL}
+  JWT_SECRET: ${JWT_SECRET}
+  GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+  INVITE_CODE: ${INVITE_CODE:-}
+  DAILY_TOKEN_BUDGET: ${DAILY_TOKEN_BUDGET:-25000}
+  # The web container forwards visitors' IPs; only addresses in this network are believed.
+  TRUSTED_PROXIES: ${DOCKER_SUBNET:-172.30.89.0/24}
+
 services:
   db:
     image: pgvector/pgvector:pg17
-    container_name: codebase-qa-db
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: codebase_qa
-    ports:
-      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -15,21 +40,74 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
 
-  # Rate limits and the answer cache (Step 8.2). Nothing here needs to survive a restart,
-  # so saving to disk is off. Memory is capped; every key has an expiry, so when full,
-  # Redis drops the least recently used of those first.
+  # Rate limits, the answer cache and token budgets (Step 8.2). Nothing here needs to survive
+  # a restart, so saving to disk is off. Memory is capped; every key has an expiry.
   redis:
     image: redis:7.4-alpine
-    container_name: codebase-qa-redis
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "volatile-lru"]
-    ports:
-      - "6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
+
+  # Brings the database schema up to date, then exits. The API and worker wait for it.
+  migrate:
+    <<: *app-image
+    command: ["alembic", "upgrade", "head"]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *app-image
+    environment: *app-env
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  worker:
+    <<: *app-image
+    command: ["python", "-m", "app.worker"]
+    environment: *app-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  web:
+    build: ./web
+    image: codebase-qa-web:latest
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${DOCKER_SUBNET:-172.30.89.0/24}
 
 volumes:
   pgdata:

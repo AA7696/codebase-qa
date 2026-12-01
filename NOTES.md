@@ -203,3 +203,17 @@ Ablation row "+ Redis cache": retrieval metrics unchanged (the cache sits after 
 latency of a repeated question drops from ~9 s to ~0.02 s. Only repeats benefit: a new question,
 or the same question after a new commit, pays the full ~9 s. Small sample (5); in-process, so
 no network or Next.js proxy time is included.
+
+# Step 8.5d/e: whole system in Docker (2026-12-01)
+
+Checked as a separate compose project (qacheck: base file only, ports 8010/3010, own empty database):
+db and redis healthy -> migrate exited 0 -> api healthy and worker -> web. Through the web container:
+wrong invite code refused, sign-up and cookie session work, POST /repos for psf/requests was indexed
+by the containerised worker in ~14 s: "indexed 320 chunks" at commit 3c7baaa (same as the local index,
+so the CPU-only image chunks the same). Not checked: an answered question (skipped to save tokens).
+`docker compose -f docker-compose.yml config`: no ports for db or redis; api and web on 127.0.0.1 only.
+
+Memory in containers (docker stats, after indexing, no question answered, Docker VM 7.5 GiB):
+api 368 MiB, worker 579 MiB, db 63 MiB, web 41 MiB, redis 7 MiB; about 1.06 GB in total.
+Lower than the Windows peaks in 8.0e (api 579 MB, worker 697 MB). Indexing a much bigger repo, or
+answering, may raise the worker and api; size the server with headroom (decided in 8.7).

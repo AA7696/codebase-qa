@@ -1,0 +1,14 @@
+# Local development only (Docker loads this file automatically next to docker-compose.yml).
+# Keeps the setup the scripts and the locally run API expect: Postgres on host port 5433
+# (5432 is taken by a Postgres installed on the laptop) and Redis on 6379, with the same
+# container names as before. The server runs docker-compose.yml without this file.
+services:
+  db:
+    container_name: codebase-qa-db
+    ports:
+      - "5433:5432"
+
+  redis:
+    container_name: codebase-qa-redis
+    ports:
+      - "6379:6379"
