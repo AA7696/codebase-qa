@@ -1,0 +1,22 @@
+# The public entrance on the server (Step 8.7b). Caddy gets and renews the HTTPS certificate
+# for DOMAIN by itself (ports 80 and 443 must be open and DNS must point at the server).
+{$DOMAIN} {
+	encode zstd gzip
+
+	# GitHub calls the API's webhook directly; everything else goes to the web app.
+	handle /webhooks/github {
+		reverse_proxy api:8000
+	}
+	handle {
+		# Caddy replaces any X-Forwarded-For a visitor sends with their real address, and the
+		# web app forwards that one to the API for its per-IP login limit (Step 8.2b).
+		reverse_proxy web:3000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}

@@ -1,0 +1,27 @@
+# Server only (Step 8.7b): adds Caddy in front, for HTTPS on DOMAIN.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Caddy is the only service reachable from outside (ports 80 and 443). The API and web app
+# keep listening on 127.0.0.1 only, and Postgres and Redis publish nothing.
+services:
+  caddy:
+    image: caddy:2.10.2-alpine
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env, for example qa.example.dev}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - api
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
