@@ -17,7 +17,6 @@ from app.mailer import _deliver as real_deliver  # imported before the outbox fi
 from app.models import EmailCode, User
 from app.security import JWT_SECRET
 
-START = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture(autouse=True)
@@ -29,8 +28,9 @@ def no_ip_limit(monkeypatch):
 
 @pytest.fixture
 def clock(monkeypatch):
-    """The codes' clock; clock["now"] can be moved forward."""
-    state = {"now": START}
+    """The codes' clock, starting at the real time (sign-up tokens are JWTs, whose expiry the
+    JWT library checks against the real clock); clock["now"] can be moved forward."""
+    state = {"now": datetime.now(timezone.utc).replace(microsecond=0)}
     monkeypatch.setattr(email_codes, "_now", lambda: state["now"])
     return state
 
@@ -151,6 +151,9 @@ def test_a_new_code_needs_a_minute_and_replaces_the_old_one(client, outbox, cloc
 
 
 def test_at_most_five_codes_per_email_per_day(client, outbox, clock):
+    # Mid-morning UTC, so the five sends never cross midnight. No tokens are made here.
+    today = clock["now"].replace(hour=10, minute=0, second=0)
+    clock["now"] = today
     for _ in range(email_codes.CODES_PER_DAY):
         assert start(client).status_code == 200
         later(clock, seconds=61)
@@ -158,7 +161,7 @@ def test_at_most_five_codes_per_email_per_day(client, outbox, clock):
     assert response.status_code == 429
     assert response.json()["detail"] == "Too many codes for this email today. Try again tomorrow."
     assert start(client, "other@example.com").status_code == 200  # the cap is per email
-    clock["now"] = datetime(2026, 12, 3, 0, 1, tzinfo=timezone.utc)
+    clock["now"] = today.replace(hour=0, minute=1) + timedelta(days=1)
     assert start(client).status_code == 200
 
 
@@ -173,9 +176,10 @@ def test_the_signup_token_works_only_once(client, outbox, clock):
 
 def test_the_signup_token_expires_after_fifteen_minutes(client, outbox, clock):
     start(client)
+    issued = clock["now"]
     token = verify(client, code_in(outbox[0])).json()["token"]
     payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-    assert payload["exp"] - START.timestamp() == email_codes.TOKEN_MINUTES * 60
+    assert payload["exp"] - issued.timestamp() == email_codes.TOKEN_MINUTES * 60
     # The same token, but already past its expiry (the JWT library checks it with the real clock).
     payload["exp"] = int(datetime.now(timezone.utc).timestamp()) - 1
     expired = jwt.encode(payload, JWT_SECRET, algorithm="HS256")
