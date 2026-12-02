@@ -25,7 +25,7 @@ const steps = [
 ];
 
 const limits = [
-  "Python code only, from public GitHub repositories, at most 5 repositories each.",
+  "Python, JavaScript, TypeScript, Go and Java code (plus README and Markdown docs), from public GitHub repositories, at most 5 repositories each.",
   "Each question is answered on its own, with no memory of earlier ones, and chat history is not saved.",
 ];
 

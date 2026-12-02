@@ -40,7 +40,7 @@ export function Dashboard() {
           <h1 id="repos-heading" className="text-2xl font-semibold">
             Repositories
           </h1>
-          {!isDemo && <p className="text-sm">Public GitHub repositories with Python code, up to 5.</p>}
+          {!isDemo && <p className="text-sm">Public GitHub repositories in Python, JavaScript, TypeScript, Go or Java, up to 5.</p>}
         </div>
         {isDemo ? (
           <p className="max-w-[65ch] rounded-md border border-edge px-3 py-2 text-sm leading-6">

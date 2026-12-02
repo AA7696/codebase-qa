@@ -3,12 +3,13 @@
 [![CI](https://github.com/AA7696/codebase-qa/actions/workflows/ci.yml/badge.svg)](https://github.com/AA7696/codebase-qa/actions/workflows/ci.yml)
 
 Ask plain-English questions about a GitHub repository and get answers that cite the exact file
-and lines they come from. The system indexes Python code by function and class, finds the
+and lines they come from. The system indexes Python, JavaScript, TypeScript, Go and Java code
+by function and class (and README and Markdown docs by heading), finds the
 relevant code with hybrid (vector + keyword) search, and lets a model answer only from that
 code, saying "I don't know" when the code does not contain the answer. A push to the
 repository re-indexes only the code that changed.
 
-**Live demo:** [codebase-qa.in](https://codebase-qa.in) (sign-up is by invitation; a read-only demo account is available on request).
+**Live demo:** [codebase-qa.in](https://codebase-qa.in) (open sign-up with an emailed code; a read-only demo account is available on request).
 **Demo video:** to be recorded.
 
 ## Measured, not promised
@@ -28,6 +29,10 @@ below were chosen on these same questions, so small differences are within noise
 | New chunker, plus docstring chunks (final in-memory index) | 0.86 | 0.77 | 0.74 |
 | **Service: hybrid search in Postgres (ts_rank + pgvector), no reranker** | **0.93** | **0.84** | **0.73** |
 
+- **JavaScript:** on 22 questions about [express](https://github.com/expressjs/express) at
+  commit `43fca52`, hybrid search in Postgres finds the right code in the top 5 for **0.91**
+  (recall@5 0.89, MRR@10 0.77). The questions were written after seeing the chunks, so this is
+  likely optimistic; one question is 4.5 points. CI gates both repositories.
 - **Refusals:** all 9 unanswerable questions got "I don't know based on the retrieved code"
   (measured with the earlier script pipeline in Step 4, not yet re-run on the service).
 - **Answer quality (LLM judge, 18 answers):** every answer faithful to the retrieved code;
@@ -61,8 +66,10 @@ flowchart LR
 
 1. **Indexing.** Adding a repository queues a job; a separate worker clones it, splits every
    Python file with the `ast` module into one chunk per function, method and class (plus
-   docstrings and module constants), embeds them with `all-MiniLM-L6-v2` and stores them in
-   Postgres. Re-indexing hashes each chunk and embeds only the ones whose text changed.
+   docstrings and module constants), JavaScript, TypeScript, Go and Java files the same way with
+   tree-sitter, and Markdown docs by heading; it embeds them with `all-MiniLM-L6-v2` and stores
+   them in Postgres. Documentation never displaces code from the top 5: when it ranks there, it is
+   added as extra context. Re-indexing hashes each chunk and embeds only the ones whose text changed.
 2. **Answering.** A question is embedded and searched two ways in the user's repository:
    pgvector similarity and Postgres full-text search, merged with reciprocal rank fusion. The
    top 5 chunks (plus any module constants they mention) go into a prompt that allows answers
@@ -105,7 +112,9 @@ flowchart LR
 - Four questions still miss the top 5 (three at rank 6, one at rank 10), for example
   "Where is the Session class defined?" and "How does requests support SOCKS proxies?".
 - Constants added as context are sometimes unrelated to the question.
-- Python only, public GitHub repositories, each question answered on its own (no memory).
+- Five languages (Python, JavaScript, TypeScript, Go, Java) plus Markdown docs; Go and Java are
+  checked on sample code and one repository each, not measured with a question set.
+- Public GitHub repositories only, each question answered on its own (no memory).
 
 ## Run it locally
 
@@ -127,8 +136,8 @@ alembic upgrade head
 uvicorn app.main:app            # API on :8000
 python -m app.worker            # indexing worker
 cd web && npm ci && npm run dev # web app on :3000
-pytest                          # 133 tests, uses a separate test database
-python -m scripts.eval_ci       # retrieval evaluation (no model calls)
+pytest                          # 156 tests, uses a separate test database
+python -m scripts.eval_ci --set requests   # retrieval evaluation (no model calls); --set express for JavaScript
 ```
 
 ## Stack

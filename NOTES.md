@@ -252,3 +252,18 @@ finished (13:16 UTC) and was held by the .env check, wrongly, because .env.examp
 local-only DATABASE_URL as required. The fix, 2a80d30, deployed itself the minute its CI finished
 (13:23 UTC): ~/deploy-status "deployed 2a80d30", server checkout at 2a80d30, pages 200 from outside
 afterwards. Not yet exercised on the server: a rollback, a backup before a migration, a failure email.
+
+# More languages (C2, docs/languages_plan.md), 2026-12-02
+
+tree-sitter chunkers for JavaScript, TypeScript, Go and Java (functions, class headers, methods as
+Class.method, doc comments attached, other top-level code in chunks of up to 60 lines); README and
+Markdown docs chunked by heading. Python keeps its ast chunker: psf/requests still gives the same
+320 code chunks (+4 README sections). Checked by hand: express 101 chunks (examples skipped),
+spf13/cobra 316, google/gson 1,290; nothing skipped as unreadable.
+Retrieval, no model calls (scripts/eval_ci.py):
+- requests, 57 questions: 0.930 / 0.839 / 0.726 without Markdown; README competing for the top 5
+  0.895 / 0.804 (2 questions lost); capped at one place 0.895 / 0.804; out of the top 5 but still
+  in the fusion 0.912 / 0.822; code ranked on its own with strong docs as context 0.930 / 0.839 / 0.724 (built).
+- express, 22 questions: 0.818 / 0.795 / 0.716 with examples; 0.909 / 0.886 / 0.765 with examples
+  skipped (built, all repositories). Questions written after seeing the chunks: likely optimistic.
+Not measured: answer quality with docs as context (needs model calls); Go and Java with a question set.
