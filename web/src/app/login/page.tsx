@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Log in · Codebase Q&A" };
 
 export default function LoginPage() {
   return (
-    <AuthPage title="Log in">
+    <AuthPage title="Log in" intro="Pick up where you left off with your repositories.">
       <AuthForm />
     </AuthPage>
   );

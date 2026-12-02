@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { CodeInput } from "@/components/code-input";
+import { StepIndicator } from "@/components/step-indicator";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,14 +18,14 @@ const RESEND_SECONDS = 60;
 
 const copy = {
   signup: {
-    stepNames: { email: "Your email", code: "Check your email", password: "Choose a password" },
+    stepNames: { email: "Start with your email", code: "Check your inbox", password: "Choose a password" },
     finish: "Create account",
     finishing: "Creating account…",
     passwordLabel: "Password",
     footer: { text: "Already have an account?", href: "/login", label: "Log in" },
   },
   password: {
-    stepNames: { email: "Your email", code: "Check your email", password: "New password" },
+    stepNames: { email: "Start with your email", code: "Check your inbox", password: "Choose a new password" },
     finish: "Set new password",
     finishing: "Saving…",
     passwordLabel: "New password",
@@ -31,7 +33,7 @@ const copy = {
   },
 } as const;
 
-const STEP_NUMBER: Record<Step, number> = { email: 1, code: 2, password: 3 };
+const STEP_NUMBER: Record<Step, 1 | 2 | 3> = { email: 1, code: 2, password: 3 };
 
 type Result = { ok: true; data: { message?: string } } | { ok: false; error: string; retryAfter?: number };
 
@@ -57,6 +59,7 @@ export function EmailCodeForm({ flow }: { flow: Flow }) {
   const c = copy[flow];
   const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
   const [sentMessage, setSentMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -93,6 +96,7 @@ export function EmailCodeForm({ flow }: { flow: Flow }) {
   function goTo(next: Step) {
     setError(null);
     setNotice(null);
+    if (next !== "password") setCode("");
     setStep(next);
   }
 
@@ -124,13 +128,15 @@ export function EmailCodeForm({ flow }: { flow: Flow }) {
     setBusy(true);
     setError(null);
     setNotice(null);
-    if (await sendCode(email)) setNotice("A new code is on its way. Only the newest code works.");
+    if (await sendCode(email)) {
+      setCode("");
+      setNotice("A new code is on its way. Only the newest code works.");
+    }
     setBusy(false);
   }
 
   async function onCode(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const code = String(new FormData(event.currentTarget).get("code") ?? "");
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -173,16 +179,14 @@ export function EmailCodeForm({ flow }: { flow: Flow }) {
   );
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-1">
-        <p className="text-sm">Step {STEP_NUMBER[step]} of 3</p>
-        <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold focus:outline-none">
-          {c.stepNames[step]}
-        </h2>
-      </div>
+    <div className="flex flex-col gap-6">
+      <StepIndicator current={STEP_NUMBER[step]} />
+      <h2 ref={heading} tabIndex={-1} className="-mb-1 text-lg font-semibold focus:outline-none">
+        {c.stepNames[step]}
+      </h2>
 
       {step === "email" && (
-        <form onSubmit={onEmail} className="flex flex-col gap-5">
+        <form onSubmit={onEmail} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="email">Email</Label>
             <Input
@@ -192,6 +196,7 @@ export function EmailCodeForm({ flow }: { flow: Flow }) {
               autoComplete="email"
               required
               maxLength={255}
+              className="h-11"
               defaultValue={email}
               aria-describedby="email-hint"
             />
@@ -200,32 +205,22 @@ export function EmailCodeForm({ flow }: { flow: Flow }) {
             </p>
           </div>
           {alert}
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy} className="h-11">
             {busy ? "Sending…" : "Send code"}
           </Button>
         </form>
       )}
 
       {step === "code" && (
-        <form onSubmit={onCode} className="flex flex-col gap-5">
+        <form onSubmit={onCode} className="flex flex-col gap-4">
           <p className="text-sm">{sentMessage} If it isn&apos;t there, check your spam folder.</p>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="code">6-digit code</Label>
-            <Input
-              id="code"
-              name="code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="\s*(\d\s*){6}"
-              title="The 6 digits from the email"
-              required
-              maxLength={11}
-              className="font-mono text-lg tracking-[0.3em]"
-            />
+            <CodeInput id="code" value={code} onChange={setCode} />
           </div>
           {notice && <p className="text-sm">{notice}</p>}
           {alert}
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy} className="h-11">
             {busy ? "Checking…" : "Continue"}
           </Button>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -238,7 +233,7 @@ export function EmailCodeForm({ flow }: { flow: Flow }) {
       )}
 
       {step === "password" && (
-        <form onSubmit={onPassword} className="flex flex-col gap-5">
+        <form onSubmit={onPassword} className="flex flex-col gap-4">
           {/* Lets password managers save the new password under this email. */}
           <input type="email" name="username" autoComplete="username" value={email} readOnly hidden />
           <p className="text-sm">
@@ -255,6 +250,7 @@ export function EmailCodeForm({ flow }: { flow: Flow }) {
                 required
                 minLength={8}
                 maxLength={128}
+                className="h-11"
                 aria-describedby="password-hint"
               />
               <Button
@@ -262,7 +258,7 @@ export function EmailCodeForm({ flow }: { flow: Flow }) {
                 onClick={() => setShowPassword((s) => !s)}
                 aria-pressed={showPassword}
                 aria-controls="password"
-                className="w-20 shrink-0"
+                className="h-11 w-20 shrink-0"
               >
                 {showPassword ? "Hide" : "Show"}
               </Button>
@@ -272,7 +268,7 @@ export function EmailCodeForm({ flow }: { flow: Flow }) {
             </p>
           </div>
           {alert}
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy} className="h-11">
             {busy ? c.finishing : c.finish}
           </Button>
           {startAgain}

@@ -47,11 +47,11 @@ export function AuthForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-5">
+    <form onSubmit={onSubmit} className="flex flex-col gap-4">
       {reason && <p className="rounded-md border border-edge px-3 py-2 text-sm">{reason}</p>}
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="email">Email</Label>
-        <Input id="email" name="email" type="email" autoComplete="email" required maxLength={255} />
+        <Input id="email" name="email" type="email" autoComplete="email" required maxLength={255} className="h-11" />
       </div>
 
       <div className="flex flex-col gap-1.5">
@@ -69,13 +69,14 @@ export function AuthForm() {
             autoComplete="current-password"
             required
             maxLength={128}
+            className="h-11"
           />
           <Button
             variant="secondary"
             onClick={() => setShowPassword((s) => !s)}
             aria-pressed={showPassword}
             aria-controls="password"
-            className="w-20 shrink-0"
+            className="h-11 w-20 shrink-0"
           >
             {showPassword ? "Hide" : "Show"}
           </Button>
@@ -87,7 +88,7 @@ export function AuthForm() {
         {error}
       </p>
 
-      <Button type="submit" disabled={busy}>
+      <Button type="submit" disabled={busy} className="h-11">
         {busy ? "Logging in…" : "Log in"}
       </Button>
 
