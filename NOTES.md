@@ -232,3 +232,17 @@ Owner reports: demo account created, a question answered with citations on the l
 Not done: backups (owner chose to skip for now); server-side check of that answer's log line.
 Cost: c7i-flex.large is $0.11072/h (~$80/month) plus disk and IPv4, against $100 of credits: stop the
 instance when not presenting.
+
+# After Step 8: email-code sign-up and continuous deployment (2026-12-02)
+
+Sign-up is open, with the email verified by a 6-digit code (docs/otp_signup_plan.md); password reset
+works the same way; the invite code is gone. Email through Resend from codebase-qa.in (region Tokyo);
+SPF/DKIM DNS records at GoDaddy checked live with nslookup. Locally, through the real Next.js routes
+and API with the email sender writing to a file: sign-up, wrong code, resend cooldown, token reuse,
+existing email, unknown email, reset (new password works, old refused), foreign Origin 403.
+Live checks from outside: /, /signup, /forgot-password 200; foreign Origin on sign-up 403.
+Open: a real sign-up and password reset with a real inbox on the live site.
+
+Continuous deployment by GitHub webhook (docs/cd_plan.md, deploy/README.md section 10). GitHub's
+ping to /webhooks/deploy succeeded (owner report); an unsigned POST gets 401 (checked from outside).
+This entry is the first commit meant to deploy itself.
