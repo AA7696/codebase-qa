@@ -87,6 +87,20 @@ and `.github` templates are not indexed.
   each (index it, look at the chunks, ask a few questions).
 - Answer quality (model calls, costs tokens) only with your go-ahead, like the earlier evaluations.
 
+**Measured in L4 (2026-12-02), expressjs/express at 43fca52, 22 questions (data/golden_express.csv),
+no model calls.** Questions were written after seeing the chunks, and the examples choice was made
+on these same questions, so the figures may be optimistic; one question is 4.5 points.
+
+| Version | Chunks | hit@5 | recall@5 | MRR@10 |
+|---|---|---|---|---|
+| With `examples/` | 293 | 0.818 | 0.795 | 0.716 |
+| **Without `examples/` (built; owner's choice, all repositories)** | 101 | **0.909** | **0.886** | **0.765** |
+
+CI gate for express: hit@5 0.86, recall@5 0.84 (one question below; owner's choice). psf/requests
+is unchanged by L4: 0.930 / 0.839. Two JavaScript patterns were added while writing the set:
+chained assignments (`req.get = req.header = function`) and calls given a function
+(`defineGetter(req, 'ip', function)`, `app.get('/users', handler)`).
+
 ### Steps (one commit each)
 
 1. **L1** tree-sitter chunker for JavaScript and TypeScript, skip rules, unit tests on sample code;

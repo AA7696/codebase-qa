@@ -105,8 +105,10 @@ jobs:
           key: hf-all-MiniLM-L6-v2-v1
       - name: Migrate
         run: alembic upgrade head
-      - name: Retrieval evaluation (fails below eval_thresholds.json)
-        run: python -m scripts.eval_ci
+      - name: Retrieval evaluation, Python (fails below eval_thresholds.json)
+        run: python -m scripts.eval_ci --set requests
+      - name: Retrieval evaluation, JavaScript (fails below eval_thresholds.json)
+        run: python -m scripts.eval_ci --set express
 
   web:
     runs-on: ubuntu-24.04

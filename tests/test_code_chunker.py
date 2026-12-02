@@ -66,7 +66,12 @@ function a() {}
 const config = { port: 3000 };
 app.get('/', (req, res) => res.send('hi'));
 """
-    assert chunks(source) == [("top-level code", 1, 2), ("a", 4, 4), ("top-level code", 5, 6)]
+    assert chunks(source) == [
+        ("top-level code", 1, 2),
+        ("a", 4, 4),
+        ("top-level code", 5, 5),
+        ("app.get('/')", 6, 6),  # a call given a function is named after the call
+    ]
 
 
 def test_a_long_top_level_statement_is_cut_into_windows():
@@ -240,3 +245,33 @@ def test_go_and_java_test_files_are_skipped(tmp_path):
     found, _ = chunk_repo(tmp_path)
     assert sorted({c["file"] for c in found}) == ["cmd/root.go", "src/main/java/a/A.java"]
     assert language_for(Path("x.go")) is GO and language_for(Path("X.java")) is JAVA
+
+
+def test_chained_assignments_and_functions_passed_to_calls():
+    source = """\
+req.get =
+req.header = function header(name) {
+  return name;
+};
+defineGetter(req, 'ip', function ip() {
+  return 1;
+});
+app.get('/users', (req, res) => res.send([]));
+(function () { setup(); })();
+"""
+    assert chunks(source) == [
+        ("req.get = req.header", 1, 4),
+        ("defineGetter(req, 'ip')", 5, 7),
+        ("app.get('/users')", 8, 8),
+        ("top-level code", 9, 9),  # an immediately invoked function stays top-level code
+    ]
+
+
+def test_examples_folders_are_skipped_in_every_language(tmp_path):
+    write(tmp_path, "lib/app.js", "function start() {}\n")
+    write(tmp_path, "examples/hello/index.js", "function demo() {}\n")
+    write(tmp_path, "examples/README.md", "# Examples\nDemo apps.\n")
+    write(tmp_path, "pkg/core.py", "def run():\n    return 1\n")
+    write(tmp_path, "examples/demo.py", "def demo():\n    return 1\n")
+    found, _ = chunk_repo(tmp_path)
+    assert sorted(c["file"] for c in found) == ["lib/app.js", "pkg/core.py"]

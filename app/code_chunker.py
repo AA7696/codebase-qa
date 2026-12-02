@@ -122,17 +122,42 @@ def _unwrap(node):
 
 
 def _function_assignment(node, f: _File) -> str | None:
-    """`app.handle = function handle() {}` or `exports.x = () => {}`: the name, or None."""
+    """`app.handle = function handle() {}`, `exports.x = () => {}` or a chain such as
+    `req.get = req.header = function header() {}`: the name ("req.get = req.header"), or None."""
     if node.type != "expression_statement" or not node.named_children:
         return None
     expression = node.named_children[0]
-    if expression.type != "assignment_expression":
+    names = []
+    while expression is not None and expression.type == "assignment_expression":
+        left = expression.child_by_field_name("left")
+        if left is None:
+            return None
+        names.append(f.text(left))
+        expression = expression.child_by_field_name("right")
+    if not names or expression is None or expression.type not in FUNCTION_VALUES:
         return None
-    right = expression.child_by_field_name("right")
-    left = expression.child_by_field_name("left")
-    if right is None or left is None or right.type not in FUNCTION_VALUES:
+    return " = ".join(names)
+
+
+SHORT_ARGUMENTS = {"identifier", "member_expression", "string", "template_string", "number"}
+
+
+def _function_call(node, f: _File) -> str | None:
+    """A call that is given a function, such as `defineGetter(req, 'protocol', function () {})` or
+    `app.get('/users', (req, res) => {})`: the name ("app.get('/users')"), or None."""
+    if node.type != "expression_statement" or not node.named_children:
         return None
-    return f.text(left)
+    call = node.named_children[0]
+    if call.type != "call_expression":
+        return None
+    callee, arguments = call.child_by_field_name("function"), call.child_by_field_name("arguments")
+    if callee is None or arguments is None or callee.type in FUNCTION_VALUES:
+        return None  # an immediately invoked function is top-level code
+    args = arguments.named_children
+    if not any(a.type in FUNCTION_VALUES for a in args):
+        return None
+    shown = [f.text(a) for a in args if a.type in SHORT_ARGUMENTS and len(f.text(a)) <= 40][:2]
+    return f"{f.text(callee)}({', '.join(shown)})"
 
 
 def _function_variable(node, f: _File) -> str | None:
@@ -169,6 +194,7 @@ def _is_declaration(node, f: _File) -> bool:
         node.type in FUNCTION_NODES | CLASS_NODES | NAMED_TYPE_NODES | FUNCTION_VALUES
         or _function_variable(node, f) is not None
         or _function_assignment(node, f) is not None
+        or _function_call(node, f) is not None
     )
 
 
@@ -209,7 +235,8 @@ def _chunk_javascript(f: _File, children: list) -> None:
         elif node.type in FUNCTION_VALUES:  # export default function () {}
             f.add("default export", start, end)
         else:
-            f.add(_function_variable(node, f) or _function_assignment(node, f) or "function", start, end)
+            name = _function_variable(node, f) or _function_assignment(node, f) or _function_call(node, f)
+            f.add(name or "function", start, end)
 
     _add_top_level(f, leftover)
 

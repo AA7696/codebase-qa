@@ -4,6 +4,9 @@ from pathlib import Path
 SKIP_FOLDERS = {
     ".git", ".venv", "venv", "__pycache__", "tests", "docs",
     "node_modules", "site-packages", ".tox", "build", "dist",
+    # Example apps crowd out the library they demonstrate: on expressjs/express, skipping them
+    # raised hit@5 from 0.818 to 0.909 (docs/languages_plan.md, step L4; owner's choice).
+    "examples",
 }
 
 def is_stub(node) -> bool:
