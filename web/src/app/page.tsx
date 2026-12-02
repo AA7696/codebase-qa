@@ -68,8 +68,9 @@ export default function Home() {
     <div className="flex flex-1 flex-col">
       <SiteHeader />
       <main id="main" tabIndex={-1} className="flex flex-1 flex-col focus:outline-none">
-        <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-4 py-16 sm:px-8 sm:py-24 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          <div className="flex flex-col gap-6">
+        <section className="mx-auto grid w-full max-w-6xl items-start gap-12 px-4 py-16 sm:px-8 sm:py-20 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+          {/* Aligned to the top: centered against the tall demo card, it sat far down on shorter screens. */}
+          <div className="flex flex-col gap-6 lg:pt-10">
             <p className="text-xs font-medium uppercase tracking-[0.14em] text-accent">Developer tool</p>
             {/* On wide screens each sentence keeps to one line, as in the design reference. */}
             <h1 className="text-5xl font-bold leading-[1.05] tracking-tight sm:text-6xl lg:text-[3.6rem]">

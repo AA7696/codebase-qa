@@ -4,7 +4,8 @@ import { ThemeToggle } from "@/components/theme-toggle";
 
 export function SiteHeader() {
   return (
-    <header className="border-b border-rule">
+    // Stays at the top while scrolling; the page shows faintly through it.
+    <header className="sticky top-0 z-40 border-b border-rule bg-paper/85 backdrop-blur-md">
       <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-8">
         <Link href="/" className="font-semibold tracking-tight">
           Codebase Q&amp;A
