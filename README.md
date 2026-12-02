@@ -111,7 +111,7 @@ docker compose up -d --build
 Open http://localhost:3000, sign up (the code arrives by email, sent through Resend), add a public GitHub repository and
 ask a question once it shows as ready.
 
-Development without Docker for the app (Python 3.10, Node 22):
+Development without Docker for the app (Python 3.10, Node 22; uncomment `DATABASE_URL` in `.env`):
 ```bash
 docker compose up -d db redis
 pip install --extra-index-url https://download.pytorch.org/whl/cpu torch==2.14.1+cpu
@@ -120,7 +120,7 @@ alembic upgrade head
 uvicorn app.main:app            # API on :8000
 python -m app.worker            # indexing worker
 cd web && npm ci && npm run dev # web app on :3000
-pytest                          # 75 tests, uses a separate test database
+pytest                          # 122 tests, uses a separate test database
 python -m scripts.eval_ci       # retrieval evaluation (no model calls)
 ```
 
