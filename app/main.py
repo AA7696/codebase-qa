@@ -24,6 +24,7 @@ from app import answer_cache, budget, email_codes, mailer
 from app.cache import redis_is_up
 from app.ratelimit import (
     AUTH_ATTEMPTS_PER_MINUTE,
+    CODE_ATTEMPTS_PER_MINUTE,
     QUESTIONS_PER_MINUTE,
     client_ip,
     seconds_until_allowed,
@@ -186,8 +187,16 @@ def limit_questions(user: User = Depends(get_current_user)) -> None:
 
 
 def limit_auth_attempts(request: Request) -> None:
-    """At most AUTH_ATTEMPTS_PER_MINUTE login or sign-up attempts per visitor IP."""
-    wait = seconds_until_allowed("auth", client_ip(request), AUTH_ATTEMPTS_PER_MINUTE)
+    """At most AUTH_ATTEMPTS_PER_MINUTE login attempts per visitor IP."""
+    too_many_attempts(seconds_until_allowed("auth", client_ip(request), AUTH_ATTEMPTS_PER_MINUTE))
+
+
+def limit_code_attempts(request: Request) -> None:
+    """At most CODE_ATTEMPTS_PER_MINUTE sign-up and password-reset steps per visitor IP."""
+    too_many_attempts(seconds_until_allowed("code", client_ip(request), CODE_ATTEMPTS_PER_MINUTE))
+
+
+def too_many_attempts(wait: int | None) -> None:
     if wait is not None:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -204,7 +213,7 @@ def health():
 
 # Sign-up and password reset by a code sent to the email (open sign-up, replacing the invite
 # code of Step 8.3c). Three steps each: start (email the code), verify (code -> short-lived
-# token), complete (token + password -> logged in). All six count toward the per-IP auth limit.
+# token), complete (token + password -> logged in). All six share the per-IP CODE_ATTEMPTS_PER_MINUTE limit.
 
 EMAIL_EXISTS = "An account with this email already exists. Log in instead."
 NO_ACCOUNT = "No account with this email."
@@ -264,7 +273,7 @@ def use_token(db: Session, token: str, purpose: str) -> str:
         raise HTTPException(status_code=400, detail=TOKEN_EXPIRED[purpose])
 
 
-@app.post("/signup/start", response_model=MessageOut, dependencies=[Depends(limit_auth_attempts)])
+@app.post("/signup/start", response_model=MessageOut, dependencies=[Depends(limit_code_attempts)])
 def signup_start(body: EmailRequest, db: Session = Depends(get_db)):
     email = normalize_email(body.email)
     # The owner's choice: say so on the form (it lets anyone check whether an email is registered).
@@ -273,7 +282,7 @@ def signup_start(body: EmailRequest, db: Session = Depends(get_db)):
     return send_code(db, email, "signup")
 
 
-@app.post("/signup/verify", response_model=CodeTokenOut, dependencies=[Depends(limit_auth_attempts)])
+@app.post("/signup/verify", response_model=CodeTokenOut, dependencies=[Depends(limit_code_attempts)])
 def signup_verify(body: CodeRequest, db: Session = Depends(get_db)):
     return verify_code(db, body, "signup")
 
@@ -282,7 +291,7 @@ def signup_verify(body: CodeRequest, db: Session = Depends(get_db)):
     "/signup/complete",
     response_model=TokenOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(limit_auth_attempts)],
+    dependencies=[Depends(limit_code_attempts)],
 )
 def signup_complete(body: CompleteRequest, db: Session = Depends(get_db)):
     email = use_token(db, body.token, "signup")
@@ -300,7 +309,7 @@ def signup_complete(body: CompleteRequest, db: Session = Depends(get_db)):
     return TokenOut(access_token=create_access_token(user.id), token_type="bearer")
 
 
-@app.post("/password/start", response_model=MessageOut, dependencies=[Depends(limit_auth_attempts)])
+@app.post("/password/start", response_model=MessageOut, dependencies=[Depends(limit_code_attempts)])
 def password_start(body: EmailRequest, db: Session = Depends(get_db)):
     email = normalize_email(body.email)
     user = db.scalar(select(User).where(User.email == email))
@@ -312,12 +321,12 @@ def password_start(body: EmailRequest, db: Session = Depends(get_db)):
     return send_code(db, email, "reset")
 
 
-@app.post("/password/verify", response_model=CodeTokenOut, dependencies=[Depends(limit_auth_attempts)])
+@app.post("/password/verify", response_model=CodeTokenOut, dependencies=[Depends(limit_code_attempts)])
 def password_verify(body: CodeRequest, db: Session = Depends(get_db)):
     return verify_code(db, body, "reset")
 
 
-@app.post("/password/complete", response_model=TokenOut, dependencies=[Depends(limit_auth_attempts)])
+@app.post("/password/complete", response_model=TokenOut, dependencies=[Depends(limit_code_attempts)])
 def password_complete(body: CompleteRequest, db: Session = Depends(get_db)):
     email = use_token(db, body.token, "reset")
     user = db.scalar(select(User).where(User.email == email))

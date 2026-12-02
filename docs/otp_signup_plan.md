@@ -28,7 +28,7 @@ No unverified accounts ever exist. Existing accounts (yours, the demo account) a
 | Expiry | 10 minutes; a new code replaces the old one |
 | Wrong tries | 5 per code, then the code is void and a new one must be requested |
 | Resend | at most once every 60 seconds per email, and 5 codes per email per day |
-| Per-IP limit | the existing 5 attempts per minute per IP covers all three sign-up steps |
+| Per-IP limit | 10 per minute per IP for the sign-up and reset steps together, separate from login's 5 (owner's choice after O2, 2026-12-02: one typo plus a new code used up the shared 5) |
 | Sign-up token | JWT signed with `JWT_SECRET`, purpose "signup", the email, 15 minutes, single use |
 | Email already registered | Step 1 says so on the form: "An account with this email already exists. Log in instead." (owner's choice; it does let anyone check whether an email is registered) |
 

@@ -69,7 +69,7 @@ flowchart LR
    only from that code, with `[n]` citations. The answer streams back as server-sent events;
    each citation links to the exact lines on GitHub.
 3. **Production guards.** Per-user isolation on every query, rate limits (10 questions/min per
-   user, 5 login or sign-up attempts/min per IP), a daily token budget per user, sign-up with
+   user, 5 logins and 10 sign-up or reset steps/min per IP), a daily token budget per user, sign-up with
    the email verified by a one-time code (also used for password reset), a read-only demo account, and one structured JSON log line per request with retrieval time,
    model time and tokens.
 

@@ -7,7 +7,7 @@ and then answered with a cheap 404: no model calls, no tokens spent.
 import pytest
 from fastapi.testclient import TestClient
 
-from app.ratelimit import AUTH_ATTEMPTS_PER_MINUTE, QUESTIONS_PER_MINUTE
+from app.ratelimit import AUTH_ATTEMPTS_PER_MINUTE, CODE_ATTEMPTS_PER_MINUTE, QUESTIONS_PER_MINUTE
 
 MISSING_REPO = {"repo_id": 999999, "question": "What does Session.mount do?"}
 
@@ -70,12 +70,21 @@ def test_sixth_login_attempt_in_a_minute_is_refused(client, signup_and_login):
     assert_limited(client.post("/login", data=wrong), "Too many attempts")
 
 
-def test_signup_and_reset_steps_count_toward_the_same_limit(client):
-    for i in range(AUTH_ATTEMPTS_PER_MINUTE - 1):
+def test_signup_and_reset_steps_share_their_own_limit(client):
+    for i in range(CODE_ATTEMPTS_PER_MINUTE - 1):
         assert client.post("/signup/start", json={"email": f"user{i}@example.com"}).status_code == 200
     assert client.post("/password/start", json={"email": "nobody@example.com"}).status_code == 404
     assert_limited(client.post("/signup/start", json={"email": "late@example.com"}), "Too many attempts")
     assert_limited(client.post("/password/verify", json={"email": "a@example.com", "code": "123456"}), "Too many attempts")
+    # Login has its own, separate limit, so it still works.
+    assert client.post("/login", data={"username": "nobody@example.com", "password": "x"}).status_code == 401
+
+
+def test_login_attempts_do_not_use_up_the_signup_limit(client):
+    wrong = {"username": "nobody@example.com", "password": "wrong-password"}
+    for _ in range(AUTH_ATTEMPTS_PER_MINUTE + 1):
+        client.post("/login", data=wrong)
+    assert client.post("/signup/start", json={"email": "new@example.com"}).status_code == 200
 
 
 @pytest.fixture

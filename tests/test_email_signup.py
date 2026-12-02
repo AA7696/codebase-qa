@@ -1,6 +1,6 @@
 """Open sign-up and password reset by a code sent to the email.
 
-Emails go to the outbox fixture (conftest.py), never to Resend. The per-IP auth limit is
+Emails go to the outbox fixture (conftest.py), never to Resend. The per-IP limit for these steps is
 raised here so the multi-step flows are not cut off; test_ratelimit.py covers that limit.
 """
 
@@ -24,7 +24,7 @@ START = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
 def no_ip_limit(monkeypatch):
     from app import main
 
-    monkeypatch.setattr(main, "AUTH_ATTEMPTS_PER_MINUTE", 1000)
+    monkeypatch.setattr(main, "CODE_ATTEMPTS_PER_MINUTE", 1000)
 
 
 @pytest.fixture
