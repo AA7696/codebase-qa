@@ -22,6 +22,8 @@ AUTH_ATTEMPTS_PER_MINUTE = 5  # per IP, /login
 # Per IP, the six sign-up and password-reset steps together. Looser than login, so one typo
 # and a new code do not lock a person out; codes have their own limits (app/email_codes.py).
 CODE_ATTEMPTS_PER_MINUTE = 10
+# Per IP: silent session renewals by the web app (each tab about every 15 minutes).
+REFRESHES_PER_MINUTE = 30
 
 # Who may tell us the visitor's IP in X-Forwarded-For: the Next.js server. Localhost by
 # default; in Docker (Step 8.5) this becomes the Docker network's range.

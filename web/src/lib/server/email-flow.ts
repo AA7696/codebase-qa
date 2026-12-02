@@ -14,8 +14,8 @@ import {
   forwardedFor,
   jsonError,
   sameOrigin,
-  SESSION_COOKIE,
-  sessionCookieOptions,
+  readTokens,
+  setSessionCookies,
   tooManyRequests,
   UNREACHABLE,
 } from "@/lib/server/api";
@@ -101,11 +101,8 @@ export async function emailFlowStep(request: NextRequest, flow: Flow, step: Step
   }
   if (!response.ok) return jsonError(502, UNREACHABLE);
 
-  const data = (await response.json().catch(() => null)) as {
-    message?: unknown;
-    token?: unknown;
-    access_token?: unknown;
-  } | null;
+  const raw: unknown = await response.json().catch(() => null);
+  const data = raw as { message?: unknown; token?: unknown } | null;
   const jar = await cookies();
   if (step === "start") {
     return Response.json({ message: text(data?.message) });
@@ -115,8 +112,9 @@ export async function emailFlowStep(request: NextRequest, flow: Flow, step: Step
     jar.set(tokenCookie(flow), data.token, tokenCookieOptions);
     return Response.json({ ok: true });
   }
-  if (typeof data?.access_token !== "string") return jsonError(502, UNREACHABLE);
+  const tokens = readTokens(raw);
+  if (!tokens) return jsonError(502, UNREACHABLE);
   jar.delete({ name: tokenCookie(flow), path: tokenCookieOptions.path });
-  jar.set(SESSION_COOKIE, data.access_token, sessionCookieOptions);
+  setSessionCookies(jar, tokens);
   return Response.json({ ok: true });
 }

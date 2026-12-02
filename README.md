@@ -127,7 +127,7 @@ alembic upgrade head
 uvicorn app.main:app            # API on :8000
 python -m app.worker            # indexing worker
 cd web && npm ci && npm run dev # web app on :3000
-pytest                          # 122 tests, uses a separate test database
+pytest                          # 133 tests, uses a separate test database
 python -m scripts.eval_ci       # retrieval evaluation (no model calls)
 ```
 

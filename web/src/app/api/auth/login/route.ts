@@ -6,8 +6,7 @@ import {
   jsonError,
   type LoginResult,
   sameOrigin,
-  SESSION_COOKIE,
-  sessionCookieOptions,
+  setSessionCookies,
   UNREACHABLE,
 } from "@/lib/server/api";
 
@@ -28,6 +27,6 @@ export async function POST(request: NextRequest) {
   if ("limited" in result) return result.limited;
   if ("wrong" in result) return jsonError(401, "Incorrect email or password.");
 
-  (await cookies()).set(SESSION_COOKIE, result.token, sessionCookieOptions);
+  setSessionCookies(await cookies(), result.tokens);
   return Response.json({ ok: true });
 }

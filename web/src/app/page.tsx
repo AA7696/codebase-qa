@@ -27,7 +27,6 @@ const steps = [
 const limits = [
   "Python code only, from public GitHub repositories, at most 5 repositories each.",
   "Each question is answered on its own, with no memory of earlier ones, and chat history is not saved.",
-  "A login lasts one hour, and there is no refresh yet.",
 ];
 
 const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";

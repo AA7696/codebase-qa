@@ -20,11 +20,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import answer_cache, budget, email_codes, mailer
+from app import answer_cache, budget, email_codes, mailer, sessions
 from app.cache import redis_is_up
 from app.ratelimit import (
     AUTH_ATTEMPTS_PER_MINUTE,
     CODE_ATTEMPTS_PER_MINUTE,
+    REFRESHES_PER_MINUTE,
     QUESTIONS_PER_MINUTE,
     client_ip,
     seconds_until_allowed,
@@ -152,13 +153,30 @@ class RepoOut(BaseModel):
 class TokenOut(BaseModel):
     access_token: str
     token_type: str
+    refresh_token: str
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=1, max_length=200)
+
+
+def issue_tokens(db: Session, user: User, request: Request) -> TokenOut:
+    """Start a session (7 days, renewed on use) and return its access and refresh tokens."""
+    session, refresh_token = sessions.start(db, user.id, request.headers.get("user-agent"))
+    db.commit()
+    return TokenOut(
+        access_token=create_access_token(user.id, session.id), token_type="bearer", refresh_token=refresh_token
+    )
 
 
 def get_current_user(
     token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
 ) -> User:
-    user_id = decode_access_token(token)
-    user = db.get(User, user_id) if user_id is not None else None
+    decoded = decode_access_token(token)
+    user = None
+    # The session must still be active: logging out or a password reset ends access at once.
+    if decoded is not None and sessions.is_active(db, decoded[1], decoded[0]):
+        user = db.get(User, decoded[0])
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -293,7 +311,7 @@ def signup_verify(body: CodeRequest, db: Session = Depends(get_db)):
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(limit_code_attempts)],
 )
-def signup_complete(body: CompleteRequest, db: Session = Depends(get_db)):
+def signup_complete(body: CompleteRequest, request: Request, db: Session = Depends(get_db)):
     email = use_token(db, body.token, "signup")
     if db.scalar(select(User).where(User.email == email)):
         db.rollback()
@@ -306,7 +324,7 @@ def signup_complete(body: CompleteRequest, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=409, detail=EMAIL_EXISTS)
     db.refresh(user)
-    return TokenOut(access_token=create_access_token(user.id), token_type="bearer")
+    return issue_tokens(db, user, request)
 
 
 @app.post("/password/start", response_model=MessageOut, dependencies=[Depends(limit_code_attempts)])
@@ -327,19 +345,20 @@ def password_verify(body: CodeRequest, db: Session = Depends(get_db)):
 
 
 @app.post("/password/complete", response_model=TokenOut, dependencies=[Depends(limit_code_attempts)])
-def password_complete(body: CompleteRequest, db: Session = Depends(get_db)):
+def password_complete(body: CompleteRequest, request: Request, db: Session = Depends(get_db)):
     email = use_token(db, body.token, "reset")
     user = db.scalar(select(User).where(User.email == email))
     if user is None or user.is_demo:
         db.rollback()
         raise HTTPException(status_code=400, detail=TOKEN_EXPIRED["reset"])
     user.password_hash = hash_password(body.password)
+    sessions.revoke_all(db, user.id)  # a reset logs out every other device
     db.commit()
-    return TokenOut(access_token=create_access_token(user.id), token_type="bearer")
+    return issue_tokens(db, user, request)
 
 
 @app.post("/login", response_model=TokenOut, dependencies=[Depends(limit_auth_attempts)])
-def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == form.username.strip().lower()))
     ok = verify_password(form.password, user.password_hash if user else DUMMY_HASH)
     if user is None or not ok:
@@ -348,7 +367,30 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return TokenOut(access_token=create_access_token(user.id), token_type="bearer")
+    return issue_tokens(db, user, request)
+
+
+def limit_refreshes(request: Request) -> None:
+    too_many_attempts(seconds_until_allowed("refresh", client_ip(request), REFRESHES_PER_MINUTE))
+
+
+@app.post("/token/refresh", response_model=TokenOut, dependencies=[Depends(limit_refreshes)])
+def refresh_token(body: RefreshRequest, db: Session = Depends(get_db)):
+    """Swap a refresh token for a new one and a new access token (the web app does this silently)."""
+    try:
+        session, new_refresh = sessions.refresh(db, body.refresh_token)
+    except sessions.InvalidRefresh:
+        raise HTTPException(status_code=401, detail="Your session has ended. Log in again.")
+    add_fields(user_id=session.user_id)
+    return TokenOut(
+        access_token=create_access_token(session.user_id, session.id), token_type="bearer", refresh_token=new_refresh
+    )
+
+
+@app.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(body: RefreshRequest, db: Session = Depends(get_db)):
+    """End the session of this refresh token. Unknown tokens are ignored (nothing to end)."""
+    sessions.end(db, body.refresh_token)
 
 
 @app.get("/me", response_model=UserOut)
