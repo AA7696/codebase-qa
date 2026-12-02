@@ -1,0 +1,10 @@
+# Starts the deploy when the API writes the trigger file (GitHub's "CI passed" webhook).
+[Unit]
+Description=Codebase Q&A: watch for the deploy trigger
+
+[Path]
+PathChanged=@HOME@/codebase-qa-deploy/trigger/deploy
+Unit=codebase-qa-deploy.service
+
+[Install]
+WantedBy=multi-user.target

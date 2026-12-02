@@ -1,0 +1,15 @@
+# Continuous deployment (docs/cd_plan.md). Installed by deploy/install-autodeploy.sh, which
+# fills in @USER@, @HOME@ and @REPO@. Started by the .path unit (GitHub webhook), and by the
+# .timer (at boot, and hourly as a safety net).
+[Unit]
+Description=Codebase Q&A: deploy master if its CI passed
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+Environment=HOME=@HOME@
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/python3 @REPO@/deploy/autodeploy.py
+TimeoutStartSec=45min

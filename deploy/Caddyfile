@@ -3,14 +3,24 @@
 {$DOMAIN} {
 	encode zstd gzip
 
-	# GitHub calls the API's webhook directly; everything else goes to the web app.
-	handle /webhooks/github {
-		reverse_proxy api:8000
+	# GitHub calls the API's webhooks directly (repo re-indexing, and continuous deployment);
+	# everything else goes to the web app.
+	@webhooks path /webhooks/github /webhooks/deploy
+	handle @webhooks {
+		reverse_proxy api:8000 {
+			# While a deploy restarts the API, hold the request instead of failing it.
+			lb_try_duration 30s
+			lb_try_interval 1s
+		}
 	}
 	handle {
 		# Caddy replaces any X-Forwarded-For a visitor sends with their real address, and the
 		# web app forwards that one to the API for its per-IP login limit (Step 8.2b).
-		reverse_proxy web:3000
+		reverse_proxy web:3000 {
+			# While a deploy restarts the web app, visitors wait up to 30 s instead of seeing an error.
+			lb_try_duration 30s
+			lb_try_interval 1s
+		}
 	}
 
 	header {

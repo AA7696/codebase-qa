@@ -58,6 +58,12 @@ jobs:
           key: hf-all-MiniLM-L6-v2-v1
       - name: Migrate
         run: alembic upgrade head
+      # Every migration must undo cleanly, so a broken one fails here instead of on the
+      # server (deploys apply migrations automatically, docs/cd_plan.md).
+      - name: Migrations down and up again
+        run: |
+          alembic downgrade base
+          alembic upgrade head
       - name: Tests
         run: pytest -q
 

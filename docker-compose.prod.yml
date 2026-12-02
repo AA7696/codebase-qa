@@ -1,4 +1,4 @@
-# Server only (Step 8.7b): adds Caddy in front, for HTTPS on DOMAIN.
+# Server only (Step 8.7b): adds Caddy in front, for HTTPS on DOMAIN, and the deploy trigger folder.
 #
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 #
@@ -21,6 +21,13 @@ services:
       - web
       - api
     restart: unless-stopped
+
+  # Continuous deployment (docs/cd_plan.md): the API writes one trigger file here when GitHub
+  # reports a passed CI run on master; a systemd path unit on the server reacts to it.
+  # deploy/install-autodeploy.sh creates this folder, writable by the container's user.
+  api:
+    volumes:
+      - ${HOME}/codebase-qa-deploy/trigger:/deploy-trigger
 
 volumes:
   caddy_data:

@@ -1,0 +1,12 @@
+# Safety net: deploys a push whose webhook was missed (the server was off or restarting).
+[Unit]
+Description=Codebase Q&A: deploy check at boot and hourly
+
+[Timer]
+OnBootSec=3min
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Unit=codebase-qa-deploy.service
+
+[Install]
+WantedBy=timers.target

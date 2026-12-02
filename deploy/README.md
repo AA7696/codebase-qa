@@ -53,7 +53,8 @@ ssh -i path/to/key.pem ubuntu@ELASTIC_IP
 cd codebase-qa
 cp .env.example .env
 nano .env       # fill POSTGRES_PASSWORD, OPENAI_API_KEY, OPENAI_MODEL, JWT_SECRET,
-                # GITHUB_WEBHOOK_SECRET, RESEND_API_KEY, EMAIL_FROM, DOMAIN (generate: openssl rand -hex 32)
+                # GITHUB_WEBHOOK_SECRET, DEPLOY_WEBHOOK_SECRET, RESEND_API_KEY,
+                # ALERT_EMAIL, DOMAIN (generate secrets: openssl rand -hex 32)
 chmod 600 .env
 ```
 `DATABASE_URL` in `.env` is only for running things outside Docker; the containers build their
@@ -104,7 +105,57 @@ In a repository you index: Settings → Webhooks → Add webhook. Payload URL
 
 ## 9. Updating later
 
-From your PC: `SERVER=ubuntu@ELASTIC_IP bash deploy/deploy.sh`
+Normally nothing: every push to `master` whose CI passes deploys itself (section 10).
+By hand, from your PC: `SERVER=ubuntu@ELASTIC_IP bash deploy/deploy.sh`
+
+## 10. Continuous deployment
+
+How it works (details in `docs/cd_plan.md`): when CI finishes, GitHub sends a signed webhook to
+`/webhooks/deploy`; for a passed CI run on `master` the API writes a trigger file, and a systemd
+path unit runs `deploy/autodeploy.py`. The script asks GitHub itself whether CI passed, checks
+that `.env` has every setting the new `.env.example` lists, backs up the database if there is a
+new migration, builds, starts, checks health, and rolls back to the previous images if the new
+version is not healthy within 90 s. It also runs at boot and hourly, to catch a missed webhook.
+
+**Set up once (you):**
+
+1. In `.env` on the server, add `DEPLOY_WEBHOOK_SECRET` (`openssl rand -hex 32`) and
+   `ALERT_EMAIL` (where failures are emailed).
+2. `bash deploy/install-autodeploy.sh` (trigger folder, systemd units, then a dry run).
+3. Once by hand, for the trigger mount and the new Caddy routes:
+   `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build` and then
+   `docker compose -f docker-compose.yml -f docker-compose.prod.yml restart caddy`.
+4. GitHub: repository **Settings → Webhooks → Add webhook**. Payload URL
+   `https://codebase-qa.in/webhooks/deploy`, content type `application/json`, secret = the
+   `DEPLOY_WEBHOOK_SECRET`, **Let me select individual events → Workflow runs** only (untick
+   Pushes). Save; the ping delivery should show a green tick.
+
+**Watching it:**
+
+- `cat ~/deploy-status`: the last result (`deployed 1a2b3c4`, `WAITING for CI ...`,
+  `SKIPPED ...`, `WAITING: .env is missing ...`, `FAILED ...`, `ROLLED BACK ...`)
+- `cat ~/codebase-qa-deploy/history.log`: every result
+- `journalctl -u codebase-qa-deploy -f`: the full log of the runs
+- GitHub, Settings → Webhooks → the webhook → **Recent deliveries**: each delivery, the API's
+  answer (`triggered`, or `ignored` and why), and a **Redeliver** button
+
+**By hand:** `sudo systemctl start codebase-qa-deploy` runs it now;
+`DRY_RUN=1 python3 deploy/autodeploy.py` only prints what it would do.
+**Pause:** `sudo systemctl stop codebase-qa-deploy.path codebase-qa-deploy.timer`
+(`start` to resume).
+
+**After a failure:** a commit that failed to build or was rolled back is never retried; push a
+fix. A commit blocked by the `.env` check is deployed as soon as you add the setting and run
+`sudo systemctl start codebase-qa-deploy`. Backups before migrations are in `~/backups`.
+
+**Rules for migrations (expand, then contract):** migrations only add things (tables, columns
+that may be empty, indexes). Removing or renaming a column happens in a later release, after no
+running code uses it. That keeps a rollback safe: the previous code still works with the newer
+schema. CI runs every migration down and up again, so a broken one never reaches the server.
+
+**New settings:** add the setting to the server's `.env` before pushing the code that needs it
+(or after: the deploy waits and emails you until it is there). Only uncommented names in
+`.env.example` are checked; optional ones stay commented.
 
 ## Before it is public (checklist)
 
@@ -114,6 +165,7 @@ From your PC: `SERVER=ubuntu@ELASTIC_IP bash deploy/deploy.sh`
 - [ ] `sudo ufw status` shows only 22, 80, 443; the EC2 security group matches (SSH from your IP only)
 - [ ] `.env` is `chmod 600` and not in git (`git status` is clean)
 - [ ] Sign-up with a real email works (the code arrives), and so does Forgot password
+- [ ] A push to `master` deploys itself (`cat ~/deploy-status`), and the webhook's Recent deliveries show `triggered`
 - [ ] The demo account can ask but not add, refresh or delete repositories
 - [ ] OpenAI spending limit set
 - [ ] A backup exists and the restore drill above worked once on the server
