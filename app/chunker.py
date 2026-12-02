@@ -100,6 +100,8 @@ def chunk_file(file_path: Path, repo_path: Path) -> list[dict]:
 # Python keeps exactly the rules above, so its chunks (and measured quality) do not change.
 OTHER_SKIP_FOLDERS = SKIP_FOLDERS | {"test", "__tests__", "__mocks__", "vendor", "coverage", ".next"}
 TEST_FILE_MARKERS = (".test.", ".spec.", "_test.")
+# Markdown: docs folders are read; GitHub's issue templates and policies are not.
+MARKDOWN_SKIP_FOLDERS = (OTHER_SKIP_FOLDERS - {"docs"}) | {".github"}
 MAX_FILE_BYTES = 500_000
 MAX_LINE_CHARS = 1_000  # longer lines mean a minified or generated file
 
@@ -122,7 +124,7 @@ def _looks_generated(file_path: Path) -> bool:
 
 def chunk_repo(repo_path: Path, skip_folders: set[str] = SKIP_FOLDERS) -> tuple[list[dict], list[str]]:
     """Chunk every supported file of a repo. Returns (chunks, files that could not be read)."""
-    from app import code_chunker
+    from app import code_chunker, markdown_chunker
 
     all_chunks, skipped = [], []
     for file_path in sorted(repo_path.rglob("*.py")):
@@ -150,5 +152,20 @@ def chunk_repo(repo_path: Path, skip_folders: set[str] = SKIP_FOLDERS) -> tuple[
         try:
             all_chunks.extend(code_chunker.chunk_file(file_path, repo_path, lang))
         except (UnicodeDecodeError, ValueError, RecursionError):
+            skipped.append(relative.as_posix())
+
+    # README and Markdown documentation, including docs folders (only their Markdown is read).
+    for file_path in sorted(repo_path.rglob("*")):
+        if not markdown_chunker.is_markdown(file_path) or not file_path.is_file():
+            continue
+        relative = file_path.relative_to(repo_path)
+        if any(part in MARKDOWN_SKIP_FOLDERS for part in relative.parts):
+            continue
+        if file_path.is_symlink() or file_path.stat().st_size > MAX_FILE_BYTES:
+            skipped.append(relative.as_posix())
+            continue
+        try:
+            all_chunks.extend(markdown_chunker.chunk_file(file_path, repo_path))
+        except (UnicodeDecodeError, ValueError):
             skipped.append(relative.as_posix())
     return all_chunks, skipped

@@ -54,6 +54,21 @@ The chunks mirror the Python ones, so search and answers work the same way:
   again in that step; if hit@5 or recall@5 drop below the CI thresholds, documentation chunks get
   a smaller share of the top 5 (or the change is reconsidered with you) before anything is pushed.
 
+**Measured in L3 (2026-12-02), psf/requests CI evaluation, 57 questions, no model calls:**
+
+| Version | hit@5 | recall@5 | MRR@10 |
+|---|---|---|---|
+| Code only (today's code, Markdown off) | 0.930 | 0.839 | 0.726 |
+| README competing for the top 5 | 0.895 | 0.804 | 0.721 |
+| At most 1 docs chunk in the top 5 | 0.895 | 0.804 | 0.721 |
+| Docs out of the top 5, but still in the rank fusion | 0.912 | 0.822 | 0.723 |
+| **Code ranked on its own, strong docs added as context (built)** | **0.930** | **0.839** | **0.724** |
+
+So documentation never changes how code ranks: code is fused from code-only lists, a docs chunk
+that ranks in the top 5 overall is placed right after the top 5 code chunks, and the answer step
+adds the best one as extra context (as constants are). Changelogs (`CHANGELOG`, `HISTORY`, ...)
+and `.github` templates are not indexed.
+
 ### What gets skipped
 
 - Tests, as for Python today: `__tests__`, `test`, `*.test.*`, `*.spec.*`, Go `*_test.go`, Java `src/test`.

@@ -10,7 +10,12 @@ from app.text import tokenize
 CODE_BUDGET = 200  # tokens of code per piece (the embedding model reads 256 in total)
 
 
-def chunk_kind(name: str) -> str:
+MARKDOWN_SUFFIXES = (".md", ".mdx", ".markdown")
+
+
+def chunk_kind(name: str, file: str = "") -> str:
+    if file.lower().endswith(MARKDOWN_SUFFIXES):
+        return "docs"
     if name == "module docstring":
         return "docstring"
     if name.startswith("constants: "):
@@ -51,7 +56,7 @@ def _store_chunks(db: Session, repo_id: int, chunks: list[dict], embedder: Sente
                 repo_id=repo_id,
                 file=c["file"],
                 name=c["name"],
-                kind=chunk_kind(c["name"]),
+                kind=chunk_kind(c["name"], c["file"]),
                 start_line=c["start"],
                 end_line=c["end"],
                 code=c["code"],

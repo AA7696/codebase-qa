@@ -75,10 +75,12 @@ def build_prompt(question: str, items: list[Chunk]) -> str:
 def prepare_answer(db: Session, repo_id: int, question: str) -> tuple[list[dict], list[dict]]:
     """All the database work: retrieve chunks and build the model messages and the sources list."""
     query_vector = embedder.encode(question)
-    ids = hybrid_search(db, repo_id, question, query_vector, limit=K)
+    # K code chunks, then (when documentation ranked among the best) one docs chunk as context.
+    ids = hybrid_search(db, repo_id, question, query_vector, limit=K + 1)
     by_id = {c.id: c for c in db.scalars(select(Chunk).where(Chunk.id.in_(ids)))}
-    top = [by_id[i] for i in ids]
-    items = top + constants_mentioned(db, repo_id, top)
+    top = [by_id[i] for i in ids[:K]]
+    docs = [by_id[i] for i in ids[K:] if by_id[i].kind == "docs"][:1]
+    items = top + constants_mentioned(db, repo_id, top) + docs
 
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
