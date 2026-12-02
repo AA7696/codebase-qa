@@ -151,3 +151,92 @@ def test_python_files_are_chunked_exactly_as_before(tmp_path):
     write(tmp_path, "web/app.js", "function x() {}\n")
     found, _ = chunk_repo(tmp_path)
     assert [c for c in found if c["file"].endswith(".py")] == chunk_file(tmp_path / "pkg/a.py", tmp_path)
+
+
+# Go and Java (step L2)
+
+from app.code_chunker import GO, JAVA  # noqa: E402
+
+
+def test_go_functions_methods_and_types():
+    source = """\
+package cobra
+
+import "fmt"
+
+// Command is a command.
+type Command struct {
+	Use string
+}
+
+const Version = "1.0"
+
+// Execute runs it.
+func (c *Command) Execute() error {
+	return nil
+}
+
+func (l *List[T]) Len() int { return 0 }
+
+func New() *Command { return &Command{} }
+
+type (
+	A int
+	B string
+)
+"""
+    assert chunks(source, GO, "command.go") == [
+        ("top-level code", 1, 3),
+        ("Command", 5, 8),  # with its doc comment
+        ("top-level code", 10, 10),
+        ("Command.Execute", 12, 15),  # named after the receiver type
+        ("List.Len", 17, 17),  # generic receiver
+        ("New", 19, 19),
+        ("A, B", 21, 24),
+    ]
+
+
+def test_java_classes_methods_and_nested_types():
+    source = """\
+package com.google.gson;
+
+import java.util.List;
+
+/** Gson docs. */
+public final class Gson {
+  private final int x = 1;
+
+  /** Make one. */
+  public Gson() {}
+  public <T> T fromJson(String json, Class<T> c) { return null; }
+  static class Inner {
+    void run() {}
+  }
+}
+interface Adapter { void write(); }
+record Point(int x, int y) { int sum() { return x + y; } }
+enum Color { RED; void paint() {} }
+"""
+    assert chunks(source, JAVA, "Gson.java") == [
+        ("top-level code", 1, 3),
+        ("Gson", 5, 7),
+        ("Gson.Gson", 9, 10),  # the constructor, with its Javadoc
+        ("Gson.fromJson", 11, 11),
+        ("Gson.Inner", 12, 12),
+        ("Gson.Inner.run", 13, 13),
+        ("Adapter", 16, 16),  # only method signatures: one chunk
+        ("Point", 17, 17),
+        ("Point.sum", 17, 17),
+        ("Color", 18, 18),
+        ("Color.paint", 18, 18),
+    ]
+
+
+def test_go_and_java_test_files_are_skipped(tmp_path):
+    write(tmp_path, "cmd/root.go", "package cmd\n\nfunc Root() {}\n")
+    write(tmp_path, "cmd/root_test.go", "package cmd\n\nfunc TestRoot() {}\n")
+    write(tmp_path, "src/main/java/a/A.java", "class A { void f() {} }\n")
+    write(tmp_path, "src/test/java/a/ATest.java", "class ATest { void t() {} }\n")
+    found, _ = chunk_repo(tmp_path)
+    assert sorted({c["file"] for c in found}) == ["cmd/root.go", "src/main/java/a/A.java"]
+    assert language_for(Path("x.go")) is GO and language_for(Path("X.java")) is JAVA

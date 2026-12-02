@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import tree_sitter
+import tree_sitter_go
+import tree_sitter_java
 import tree_sitter_javascript
 import tree_sitter_typescript
 
@@ -28,6 +30,8 @@ class Lang:
 JAVASCRIPT = Lang("javascript", tree_sitter.Language(tree_sitter_javascript.language()))
 TYPESCRIPT = Lang("typescript", tree_sitter.Language(tree_sitter_typescript.language_typescript()))
 TSX = Lang("typescript", tree_sitter.Language(tree_sitter_typescript.language_tsx()))
+GO = Lang("go", tree_sitter.Language(tree_sitter_go.language()))
+JAVA = Lang("java", tree_sitter.Language(tree_sitter_java.language()))
 
 LANGUAGE_OF_SUFFIX = {
     ".js": JAVASCRIPT,
@@ -38,7 +42,11 @@ LANGUAGE_OF_SUFFIX = {
     ".mts": TYPESCRIPT,
     ".cts": TYPESCRIPT,
     ".tsx": TSX,
+    ".go": GO,
+    ".java": JAVA,
 }
+
+COMMENT_NODES = {"comment", "line_comment", "block_comment"}
 
 FUNCTION_VALUES = {"arrow_function", "function_expression", "function", "generator_function"}
 CLASS_NODES = {"class_declaration", "abstract_class_declaration", "class"}
@@ -93,7 +101,7 @@ def _with_doc_comment(children: list, index: int) -> int:
     """The first line of children[index], including the comments directly above it."""
     start = _line(children[index])
     i = index - 1
-    while i >= 0 and children[i].type == "comment" and _end_line(children[i]) >= start - 1:
+    while i >= 0 and children[i].type in COMMENT_NODES and _end_line(children[i]) >= start - 1:
         start = _line(children[i])
         i -= 1
     return start
@@ -167,8 +175,18 @@ def _is_declaration(node, f: _File) -> bool:
 def chunk_source(source: bytes, relative_name: str, lang: Lang) -> list[dict]:
     """Cut one file into chunks (dictionaries like app/chunker.py's)."""
     f = _File(source, relative_name)
-    tree = tree_sitter.Parser(lang.language).parse(source)
-    children = tree.root_node.children
+    children = tree_sitter.Parser(lang.language).parse(source).root_node.children
+    if lang is GO:
+        _chunk_go(f, children)
+    elif lang is JAVA:
+        _chunk_java(f, children)
+    else:
+        _chunk_javascript(f, children)
+    f.chunks.sort(key=lambda c: (c["start"], c["end"]))
+    return f.chunks
+
+
+def _chunk_javascript(f: _File, children: list) -> None:
     leftover: list[tuple[int, int]] = []  # neighbouring top-level statements, not yet a chunk
 
     for index, child in enumerate(children):
@@ -194,8 +212,115 @@ def chunk_source(source: bytes, relative_name: str, lang: Lang) -> list[dict]:
             f.add(_function_variable(node, f) or _function_assignment(node, f) or "function", start, end)
 
     _add_top_level(f, leftover)
-    f.chunks.sort(key=lambda c: (c["start"], c["end"]))
-    return f.chunks
+
+
+def _chunk_top_level(f: _File, children: list, chunk_declaration) -> None:
+    """Shared loop for Go and Java: chunk_declaration(node, start) returns False for top-level code."""
+    leftover: list[tuple[int, int]] = []
+    for index, child in enumerate(children):
+        if child.type in COMMENT_NODES:
+            continue
+        start = _with_doc_comment(children, index)
+        if chunk_declaration(child, start):
+            _add_top_level(f, leftover)
+            leftover = []
+        else:
+            leftover.append((start, _end_line(child)))
+    _add_top_level(f, leftover)
+
+
+# Go
+
+
+def _go_receiver_type(node, f: _File) -> str:
+    """The receiver's type name: Command for `(c *Command)`, List for `(l *List[T])`."""
+    receiver = node.child_by_field_name("receiver")
+    for parameter in receiver.named_children if receiver is not None else []:
+        type_node = parameter.child_by_field_name("type")
+        if type_node is not None:
+            return f.text(type_node).lstrip("*").split("[")[0].strip()
+    return ""
+
+
+def _chunk_go(f: _File, children: list) -> None:
+    def declaration(node, start: int) -> bool:
+        end = _end_line(node)
+        if node.type == "function_declaration":
+            f.add(_name(node, f, "function"), start, end)
+        elif node.type == "method_declaration":
+            receiver = _go_receiver_type(node, f)
+            method = _name(node, f, "method")
+            f.add(f"{receiver}.{method}" if receiver else method, start, end)
+        elif node.type == "type_declaration":
+            specs = [c for c in node.named_children if c.type in {"type_spec", "type_alias"}]
+            names = [_name(spec, f, "type") for spec in specs]
+            label = ", ".join(names[:3]) + (", ..." if len(names) > 3 else "")
+            f.add(label or "type", start, end)
+        else:
+            return False  # package, imports, const and var blocks: top-level code
+        return True
+
+    _chunk_top_level(f, children, declaration)
+
+
+# Java
+
+JAVA_TYPES = {
+    "class_declaration",
+    "interface_declaration",
+    "enum_declaration",
+    "record_declaration",
+    "annotation_type_declaration",
+}
+JAVA_CALLABLES = {"method_declaration", "constructor_declaration", "compact_constructor_declaration"}
+
+
+def _java_members(node) -> list:
+    body = node.child_by_field_name("body")
+    if body is None:
+        return []
+    members = []
+    for child in body.children:
+        if child.type == "enum_body_declarations":  # the fields and methods of an enum sit one level down
+            members.extend(child.children)
+        else:
+            members.append(child)
+    return members
+
+
+def _java_type(node, f: _File, start: int, prefix: str = "") -> None:
+    """A header chunk, a chunk per method or constructor with a body, and nested types recursively."""
+    type_name = prefix + _name(node, f, "type")
+    members = _java_members(node)
+
+    def chunked(member) -> bool:
+        if member.type in JAVA_TYPES:
+            return True
+        return member.type in JAVA_CALLABLES and member.child_by_field_name("body") is not None
+
+    first = next((i for i, m in enumerate(members) if chunked(m)), None)
+    if first is None:  # only fields or method signatures (an interface): one chunk
+        f.add(type_name, start, _end_line(node))
+        return
+    f.add(type_name, start, max(start, _with_doc_comment(members, first) - 1))
+    for i, member in enumerate(members):
+        if not chunked(member):
+            continue
+        member_start = _with_doc_comment(members, i)
+        if member.type in JAVA_TYPES:
+            _java_type(member, f, member_start, prefix=type_name + ".")
+        else:
+            f.add(f"{type_name}.{_name(member, f, 'method')}", member_start, _end_line(member))
+
+
+def _chunk_java(f: _File, children: list) -> None:
+    def declaration(node, start: int) -> bool:
+        if node.type not in JAVA_TYPES:
+            return False  # package and imports: top-level code
+        _java_type(node, f, start)
+        return True
+
+    _chunk_top_level(f, children, declaration)
 
 
 def _add_top_level(f: _File, ranges: list[tuple[int, int]]) -> None:
