@@ -69,9 +69,16 @@ flowchart LR
    only from that code, with `[n]` citations. The answer streams back as server-sent events;
    each citation links to the exact lines on GitHub.
 3. **Production guards.** Per-user isolation on every query, rate limits (10 questions/min per
-   user, 5 logins and 10 sign-up or reset steps/min per IP), a daily token budget per user, sign-up with
-   the email verified by a one-time code (also used for password reset), a read-only demo account, and one structured JSON log line per request with retrieval time,
+   user, 5 logins and 10 sign-up or reset steps/min per IP), a daily token budget per user,
+   sign-up with the email verified by a one-time code (also used for password reset), a
+   read-only demo account, and one structured JSON log line per request with retrieval time,
    model time and tokens.
+4. **Continuous deployment.** When CI passes on `master`, a GitHub webhook tells the server,
+   which checks with GitHub that CI really passed, refuses to deploy if `.env` lacks a setting
+   the new code needs, backs up the database before a new migration, rebuilds, health-checks,
+   and rolls back to the previous images if the new version is unhealthy; failures are
+   emailed. No polling: the server acts on the webhook, with a boot and hourly safety net
+   (`docs/cd_plan.md`).
 
 ## Design decisions and trade-offs
 

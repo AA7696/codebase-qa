@@ -246,3 +246,9 @@ Open: a real sign-up and password reset with a real inbox on the live site.
 Continuous deployment by GitHub webhook (docs/cd_plan.md, deploy/README.md section 10). GitHub's
 ping to /webhooks/deploy succeeded (owner report); an unsigned POST gets 401 (checked from outside).
 This entry is the first commit meant to deploy itself.
+
+Continuous deployment verified (2026-12-02): f363991 reached the server by webhook the minute its CI
+finished (13:16 UTC) and was held by the .env check, wrongly, because .env.example marked the
+local-only DATABASE_URL as required. The fix, 2a80d30, deployed itself the minute its CI finished
+(13:23 UTC): ~/deploy-status "deployed 2a80d30", server checkout at 2a80d30, pages 200 from outside
+afterwards. Not yet exercised on the server: a rollback, a backup before a migration, a failure email.
