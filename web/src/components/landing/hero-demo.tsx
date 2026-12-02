@@ -30,7 +30,7 @@ export function HeroDemo() {
   const githubUrl = `https://github.com/${hero.repo}/blob/${hero.commit}/${hero.file}#L${hero.citations[1].start}-L${hero.citations[1].end}`;
 
   return (
-    <figure className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-rule">
+    <figure className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-rule bg-surface">
       <div className="flex flex-col gap-3 p-4 sm:p-5">
         <p className="font-semibold">{hero.question}</p>
         <p className="max-w-[70ch] leading-7">
@@ -63,10 +63,10 @@ export function HeroDemo() {
       </div>
 
       <div className="flex items-center justify-between gap-3 border-t border-rule px-4 py-2 font-mono text-xs sm:px-5">
-        <span className="truncate">
+        <span className="truncate text-muted">
           {hero.repo} · {hero.file}
         </span>
-        <a className="shrink-0 text-link underline underline-offset-2" href={githubUrl} target="_blank" rel="noreferrer">
+        <a className="shrink-0 font-medium text-link hover:underline underline-offset-2" href={githubUrl} target="_blank" rel="noreferrer">
           On GitHub
         </a>
       </div>
@@ -82,14 +82,14 @@ export function HeroDemo() {
                 on ? "bg-marker/60" : "bg-transparent",
               )}
             >
-              <span className="inline-block w-12 select-none pr-3 text-right opacity-60">{line.n}</span>
+              <span className="inline-block w-12 select-none pr-3 text-right text-muted">{line.n}</span>
               {line.text || " "}
             </div>
           );
         })}
       </pre>
 
-      <figcaption className="border-t border-rule px-4 py-2 text-xs sm:px-5">
+      <figcaption className="border-t border-rule px-4 py-2 text-xs text-muted sm:px-5">
         A real answer from the evaluation run, unedited. The code is requests at commit {hero.commit.slice(0, 7)}.
       </figcaption>
     </figure>

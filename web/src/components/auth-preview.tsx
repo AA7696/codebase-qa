@@ -38,7 +38,7 @@ export function AuthPreview() {
           Every answer points to the lines it came from.
         </p>
 
-        <figure className="flex flex-col overflow-hidden rounded-lg border border-rule bg-paper">
+        <figure className="flex flex-col overflow-hidden rounded-xl border border-rule bg-surface">
           <div className="flex flex-col gap-2 p-5">
             <p className="font-semibold">{hero.question}</p>
             <Answer />

@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 
 import { HeroDemo } from "@/components/landing/hero-demo";
@@ -29,109 +30,145 @@ const limits = [
   "A login lasts one hour, and there is no refresh yet.",
 ];
 
+const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
+
+/** A full-width section with a divider above it, a small label and a heading. */
+function Section({
+  id,
+  label,
+  title,
+  intro,
+  children,
+}: {
+  id: string;
+  label: string;
+  title: string;
+  intro?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-labelledby={id} className="border-t border-rule">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-4 py-20 sm:px-8 sm:py-24">
+        <div className="flex flex-col gap-3">
+          <p className="text-xs font-medium uppercase tracking-[0.14em] text-accent">{label}</p>
+          <h2 id={id} className="text-3xl font-semibold tracking-tight sm:text-4xl">
+            {title}
+          </h2>
+          {intro && <p className="max-w-[65ch] leading-7 text-muted">{intro}</p>}
+        </div>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 export default function Home() {
   const { hitRate } = results;
   return (
-    // The grid covers the whole page; the part below the hero has a solid background, so the
-    // grid shows only behind the header and the hero, while <main> still starts at the hero.
-    <div className="bg-grid flex flex-1 flex-col">
+    <div className="flex flex-1 flex-col">
       <SiteHeader />
       <main id="main" tabIndex={-1} className="flex flex-1 flex-col focus:outline-none">
-        <section className="mx-auto grid w-full max-w-6xl items-start gap-10 px-4 pb-16 pt-8 sm:pt-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-          <div className="flex flex-col gap-5 lg:pt-6">
-            <h1 className="text-4xl font-bold leading-tight tracking-tight sm:text-5xl">
-              Ask a codebase. Check every line.
+        <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-4 py-16 sm:px-8 sm:py-24 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+          <div className="flex flex-col gap-6">
+            <p className="text-xs font-medium uppercase tracking-[0.14em] text-accent">Developer tool</p>
+            {/* On wide screens each sentence keeps to one line, as in the design reference. */}
+            <h1 className="text-5xl font-bold leading-[1.05] tracking-tight sm:text-6xl lg:text-[3.6rem]">
+              <span className="lg:block lg:whitespace-nowrap">Ask a codebase.</span>{" "}
+              <span className="lg:block lg:whitespace-nowrap">Check every line.</span>
             </h1>
-            <p className="max-w-[48ch] text-lg leading-8">
+            <p className="max-w-[44ch] text-lg leading-8 text-muted">
               Index a public GitHub repository, ask questions in plain English, and get answers that cite the exact
               file and lines they come from.
             </p>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-3 pt-2">
               <Link
                 href="/signup"
-                className="inline-flex h-10 items-center rounded-md bg-ink px-4 font-medium text-paper hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+                className={`inline-flex h-11 items-center rounded-md bg-ink px-5 font-medium text-paper hover:opacity-90 ${focusRing}`}
               >
                 Sign up
               </Link>
               <Link
                 href="/login"
-                className="inline-flex h-10 items-center rounded-md border border-edge px-4 font-medium hover:bg-rule/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+                className={`inline-flex h-11 items-center rounded-md border border-edge px-5 font-medium hover:bg-rule/60 ${focusRing}`}
               >
                 Log in
               </Link>
             </div>
           </div>
-          <div className="min-w-0 rounded-lg bg-paper">
+          <div className="min-w-0">
             <HeroDemo />
           </div>
         </section>
 
-        <div className="flex-1 border-t border-rule bg-paper">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-20 px-4 py-20">
-
-        <section aria-labelledby="how" className="flex flex-col gap-6">
-          <h2 id="how" className="text-2xl font-semibold">
-            How it works
-          </h2>
-          <ol className="grid gap-6 sm:grid-cols-3">
+        <Section id="how" label="How it works" title="Three steps, zero config.">
+          <ol className="grid gap-8 md:grid-cols-3">
             {steps.map(({ title, body, Preview }, i) => (
               <li key={title} className="flex min-w-0 flex-col gap-2">
                 <Preview />
-                <span className="mt-2 font-mono text-sm">{i + 1}</span>
-                <h3 className="font-semibold">{title}</h3>
-                <p className="max-w-[40ch] leading-7">{body}</p>
+                <span className="mt-4 font-mono text-sm text-muted">{String(i + 1).padStart(2, "0")}</span>
+                <h3 className="text-lg font-semibold">{title}</h3>
+                <p className="max-w-[42ch] leading-7 text-muted">{body}</p>
               </li>
             ))}
           </ol>
-        </section>
+        </Section>
 
-        <section aria-labelledby="measured" className="flex flex-col gap-6">
-          <div className="flex flex-col gap-2">
-            <h2 id="measured" className="text-2xl font-semibold">
-              Measured, not promised
-            </h2>
-            <p className="max-w-[65ch] leading-7">
+        <Section
+          id="measured"
+          label="Benchmarks"
+          title="Measured, not promised."
+          intro={
+            <>
               On {results.answerable} answerable and {results.unanswerable} unanswerable questions about the{" "}
-              <span className="font-mono text-[0.95em]">{results.repo}</span> library.
-            </p>
-          </div>
-          <dl className="grid gap-6 sm:grid-cols-2">
-            <div className="flex flex-col gap-2 border-t border-rule pt-4">
-              <dt className="font-semibold">Right code in the top 5 results</dt>
-              <dd className="font-mono text-3xl">
-                {hitRate.before.toFixed(2)} → {hitRate.after.toFixed(2)}
+              <span className="font-semibold text-ink">{results.repo}</span> library.
+            </>
+          }
+        >
+          <dl className="grid gap-6 md:grid-cols-2">
+            <div className="flex flex-col gap-3 rounded-xl border border-rule bg-surface p-6 sm:p-8">
+              <dt className="text-sm text-muted">Right code in the top 5 results</dt>
+              <dd className="flex items-center gap-3 text-5xl font-semibold tracking-tight text-accent sm:text-6xl">
+                {hitRate.before.toFixed(2)}
+                <ArrowRight className="size-9 shrink-0 sm:size-11" aria-hidden />
+                <span className="sr-only">to</span>
+                {hitRate.after.toFixed(2)}
               </dd>
-              <dd className="max-w-[40ch] leading-7">
+              <dd className="max-w-[48ch] leading-7 text-muted">
                 The share of questions where the code holding the answer was among the 5 chunks retrieved: from{" "}
                 {hitRate.beforeLabel} to {hitRate.afterLabel}.
               </dd>
             </div>
-            <div className="flex flex-col gap-2 border-t border-rule pt-4">
-              <dt className="font-semibold">Refused when the code has no answer</dt>
-              <dd className="font-mono text-3xl">
+            <div className="flex flex-col gap-3 rounded-xl border border-rule bg-surface p-6 sm:p-8">
+              <dt className="text-sm text-muted">Refused when the code has no answer</dt>
+              <dd className="text-5xl font-semibold tracking-tight text-accent sm:text-6xl">
                 {results.refused} of {results.unanswerable}
               </dd>
-              <dd className="max-w-[40ch] leading-7">
+              <dd className="max-w-[48ch] leading-7 text-muted">
                 Questions the repository cannot answer got &ldquo;I don&rsquo;t know&rdquo; instead of a guess.
               </dd>
             </div>
           </dl>
-          <p className="max-w-[65ch] text-sm leading-6">{results.caveat}</p>
-        </section>
+          <p className="-mt-4 max-w-[65ch] text-sm leading-6 text-muted">{results.caveat}</p>
+        </Section>
 
-        <section aria-labelledby="limits" className="flex flex-col gap-4">
-          <h2 id="limits" className="text-2xl font-semibold">
-            Limits
-          </h2>
-          <ul className="flex max-w-[65ch] list-disc flex-col gap-2 pl-5 leading-7">
-            {limits.map((l) => (
-              <li key={l}>{l}</li>
+        <Section id="limits" label="Limits" title="What it can't do (yet).">
+          <ul className="flex max-w-[65ch] flex-col gap-4 leading-7">
+            {limits.map((limit) => (
+              <li key={limit} className="flex gap-3">
+                <span aria-hidden className="mt-2.5 size-1.5 shrink-0 rounded-full bg-accent" />
+                <span className="text-muted">{limit}</span>
+              </li>
             ))}
           </ul>
-        </section>
-        </div>
-        </div>
+        </Section>
       </main>
+
+      <footer className="border-t border-rule">
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-10 sm:px-8">
+          <span className="font-semibold tracking-tight">Codebase Q&amp;A</span>
+          <span className="text-sm text-muted">Ask questions, check every line.</span>
+        </div>
+      </footer>
     </div>
   );
 }

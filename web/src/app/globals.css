@@ -3,33 +3,42 @@
 /* Dark mode follows the "dark" class that next-themes puts on <html>. */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Colours from the design doc ("Design direction"). */
+/*
+ * Colours. Dark is the default theme (the landing reference, docs/CodebaseQALanding.png); light
+ * keeps the same roles with a dark olive in place of the lime so text stays readable.
+ * Contrast (checked by script): ink 16.7+, muted 6.1+, accent 6.8+ on paper and surface;
+ * edge (control borders) 3.1+; ink on a cited-line highlight (marker at 60%) 10.5+.
+ */
 :root {
   --paper: #f6f7f9;
-  --ink: #161b26;
-  --rule: #d9dde5; /* hairlines between sections */
-  --edge: #858e9e; /* borders of controls (inputs, secondary buttons): 3.1:1 on paper */
-  --link: #3446c9;
+  --surface: #ffffff; /* cards and panels */
+  --ink: #15171c;
+  --muted: #585e6b; /* secondary text */
+  --rule: #dfe2e8; /* hairlines between sections */
+  --edge: #858e9e; /* borders of controls (inputs, secondary buttons) */
+  --accent: #4f5c00; /* section labels, links, key numbers */
+  --link: var(--accent);
   --marker: #ffe066; /* only where code is cited, never decoration */
 }
 
-/*
- * Dark mode. Background from the design doc; the others chosen and approved in Step 8.1b.
- * Contrast on #0f131c: ink 15.3:1, link 8.3:1, edge 3.1:1, ink on the cited-line
- * highlight (marker at 60%) 6.9:1.
- */
 .dark {
-  --paper: #0f131c;
-  --ink: #e6e9ef;
-  --rule: #2e3646;
-  --edge: #5a6478;
-  --link: #9aa8ff;
-  --marker: #8a7330; /* muted gold */
+  --paper: #0b0b0c;
+  --surface: #151517;
+  --ink: #ededee;
+  --muted: #a1a1a6;
+  --rule: #26262a;
+  --edge: #66666d;
+  --accent: #dcf55a; /* lime */
+  --link: var(--accent);
+  --marker: #4a4d1f; /* olive, so cited lines stay readable */
 }
 
 @theme inline {
   --color-paper: var(--paper);
+  --color-surface: var(--surface);
   --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
   --color-rule: var(--rule);
   --color-edge: var(--edge);
   --color-link: var(--link);
