@@ -31,6 +31,8 @@ def create_access_token(user_id: int) -> str:
 def decode_access_token(token: str) -> int | None:
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        if "purpose" in payload:
+            return None  # a sign-up or reset token (app/email_codes.py) is never a login token
         return int(payload["sub"])
     except (jwt.InvalidTokenError, KeyError, ValueError):
         return None

@@ -23,9 +23,10 @@ os.environ["DATABASE_URL"] = _test_url.render_as_string(hide_password=False)
 TEST_REDIS_URL = "redis://127.0.0.1:6379/15"
 os.environ["REDIS_URL"] = TEST_REDIS_URL
 
-# Sign-up is by invitation (Step 8.3c); tests sign up with this code.
-TEST_INVITE_CODE = "test-invite-code"
-os.environ["INVITE_CODE"] = TEST_INVITE_CODE
+# Sign-up needs a Resend key; tests use a fake one, and the outbox fixture below makes sure
+# nothing is ever sent.
+os.environ["RESEND_API_KEY"] = "test-resend-key"
+os.environ.pop("INVITE_CODE", None)
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
@@ -97,13 +98,29 @@ def client(test_database):
         yield c
 
 
+@pytest.fixture(autouse=True)
+def outbox(monkeypatch):
+    """Every test: emails go into this list instead of to Resend."""
+    from app import mailer
+
+    sent: list[dict] = []
+    monkeypatch.setattr(mailer, "_deliver", sent.append)
+    return sent
+
+
 @pytest.fixture
 def signup_and_login(client):
-    """Returns a function: sign up a user through the API and get their auth header."""
+    """Returns a function: create a user and log in through the API, returning the auth header.
+    The user is created directly (the email-code sign-up has its own tests), so each call
+    uses only one of the per-IP auth attempts."""
+    from app.db import SessionLocal
+    from app.models import User
+    from app.security import hash_password
 
     def _signup_and_login(email: str, password: str = "password123") -> dict:
-        body = {"email": email, "password": password, "invite_code": TEST_INVITE_CODE}
-        assert client.post("/signup", json=body).status_code == 201
+        with SessionLocal() as db:
+            db.add(User(email=email, password_hash=hash_password(password)))
+            db.commit()
         response = client.post("/login", data={"username": email, "password": password})
         assert response.status_code == 200
         return {"Authorization": f"Bearer {response.json()['access_token']}"}

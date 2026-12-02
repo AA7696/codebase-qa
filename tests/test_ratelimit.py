@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.ratelimit import AUTH_ATTEMPTS_PER_MINUTE, QUESTIONS_PER_MINUTE
-from tests.conftest import TEST_INVITE_CODE
 
 MISSING_REPO = {"repo_id": 999999, "question": "What does Session.mount do?"}
 
@@ -64,18 +63,19 @@ def test_one_users_limit_does_not_affect_another(client, signup_and_login):
 
 
 def test_sixth_login_attempt_in_a_minute_is_refused(client, signup_and_login):
-    signup_and_login("a@example.com")  # one sign-up and one login: 2 attempts used
+    signup_and_login("a@example.com")  # one login: 1 attempt used
     wrong = {"username": "a@example.com", "password": "wrong-password"}
-    for _ in range(AUTH_ATTEMPTS_PER_MINUTE - 2):
+    for _ in range(AUTH_ATTEMPTS_PER_MINUTE - 1):
         assert client.post("/login", data=wrong).status_code == 401
     assert_limited(client.post("/login", data=wrong), "Too many attempts")
 
 
-def test_signup_counts_toward_the_same_limit(client):
-    for i in range(AUTH_ATTEMPTS_PER_MINUTE):
-        body = {"email": f"user{i}@example.com", "password": "password123", "invite_code": TEST_INVITE_CODE}
-        assert client.post("/signup", json=body).status_code == 201
-    assert_limited(client.post("/signup", json={"email": "late@example.com", "password": "password123", "invite_code": TEST_INVITE_CODE}), "Too many attempts")
+def test_signup_and_reset_steps_count_toward_the_same_limit(client):
+    for i in range(AUTH_ATTEMPTS_PER_MINUTE - 1):
+        assert client.post("/signup/start", json={"email": f"user{i}@example.com"}).status_code == 200
+    assert client.post("/password/start", json={"email": "nobody@example.com"}).status_code == 404
+    assert_limited(client.post("/signup/start", json={"email": "late@example.com"}), "Too many attempts")
+    assert_limited(client.post("/password/verify", json={"email": "a@example.com", "code": "123456"}), "Too many attempts")
 
 
 @pytest.fixture

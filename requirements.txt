@@ -22,3 +22,4 @@ tokenizers==0.23.3
 huggingface-hub==2.4.0
 safetensors==0.8.0
 numpy==2.2.6
+httpx==0.29.0

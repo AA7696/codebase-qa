@@ -18,7 +18,7 @@ logger = logging.getLogger("app")
 
 WINDOW_SECONDS = 60
 QUESTIONS_PER_MINUTE = 10  # per user, /ask and /ask/stream together
-AUTH_ATTEMPTS_PER_MINUTE = 5  # per IP, /login and /signup together
+AUTH_ATTEMPTS_PER_MINUTE = 5  # per IP: /login and the sign-up and password-reset steps together
 
 # Who may tell us the visitor's IP in X-Forwarded-For: the Next.js server. Localhost by
 # default; in Docker (Step 8.5) this becomes the Docker network's range.

@@ -4,7 +4,7 @@
 #   docker compose up -d db redis       # only the database and Redis, for local development
 #
 # Secrets and settings come from .env (never committed): POSTGRES_PASSWORD, OPENAI_API_KEY,
-# OPENAI_MODEL, JWT_SECRET, GITHUB_WEBHOOK_SECRET, INVITE_CODE (empty = sign-up closed).
+# OPENAI_MODEL, JWT_SECRET, GITHUB_WEBHOOK_SECRET, RESEND_API_KEY (empty = sign-up closed), EMAIL_FROM.
 #
 # This file is what runs on the server: Postgres and Redis publish no ports, and the API and
 # web app listen on 127.0.0.1 only (Caddy, added in Step 8.7, reaches them inside the network).
@@ -21,7 +21,8 @@ x-app-env: &app-env
   OPENAI_MODEL: ${OPENAI_MODEL}
   JWT_SECRET: ${JWT_SECRET}
   GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
-  INVITE_CODE: ${INVITE_CODE:-}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  EMAIL_FROM: ${EMAIL_FROM:-Codebase Q&A <no-reply@codebase-qa.in>}
   DAILY_TOKEN_BUDGET: ${DAILY_TOKEN_BUDGET:-25000}
   # The web container forwards visitors' IPs; only addresses in this network are believed.
   TRUSTED_PROXIES: ${DOCKER_SUBNET:-172.30.89.0/24}

@@ -1,38 +1,9 @@
-"""Step 8.3c: sign-up by invite code, and the shared demo account that can only ask."""
+"""Step 8.3c: the shared demo account that can only ask. (Sign-up by email code: test_email_signup.py.)"""
 
 import pytest
 
 from app.db import SessionLocal
 from app.models import IndexJob, Repo, User
-from tests.conftest import TEST_INVITE_CODE
-
-
-def signup(client, code):
-    return client.post("/signup", json={"email": "new@example.com", "password": "password123", "invite_code": code})
-
-
-def test_signup_with_the_invite_code_works(client):
-    assert signup(client, TEST_INVITE_CODE).status_code == 201
-
-
-def test_signup_with_a_wrong_code_is_refused(client):
-    response = signup(client, "guess")
-    assert response.status_code == 403
-    assert response.json()["detail"] == "That invite code is not valid."
-
-
-def test_signup_without_a_code_is_refused(client):
-    response = client.post("/signup", json={"email": "new@example.com", "password": "password123"})
-    assert response.status_code == 403
-
-
-def test_signup_is_closed_when_no_invite_code_is_configured(client, monkeypatch):
-    monkeypatch.delenv("INVITE_CODE")
-    response = signup(client, TEST_INVITE_CODE)
-    assert response.status_code == 403
-    assert response.json()["detail"] == "Sign-up is closed."
-    with SessionLocal() as db:
-        assert db.query(User).count() == 0
 
 
 def test_me_reports_whether_the_account_is_the_demo(client, signup_and_login):

@@ -24,6 +24,23 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class EmailCode(Base):
+    """The current one-time code for an email and purpose (signup or reset); see app/email_codes.py."""
+
+    __tablename__ = "email_codes"
+    __table_args__ = (UniqueConstraint("email", "purpose"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255))
+    purpose: Mapped[str] = mapped_column(String(10))
+    code_hash: Mapped[str | None] = mapped_column(String(64))  # NULL once used, voided or replaced
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tries: Mapped[int] = mapped_column(server_default="0")
+    sent_count: Mapped[int] = mapped_column(server_default="0")  # codes sent on last_sent_at's UTC day
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    token_id: Mapped[str | None] = mapped_column(String(32))  # the one token that may still be used
+
+
 class Repo(Base):
     __tablename__ = "repos"
     __table_args__ = (UniqueConstraint("user_id", "name"),)

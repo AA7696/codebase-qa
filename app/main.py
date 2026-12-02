@@ -1,7 +1,5 @@
-import hmac
 import json
 import logging
-import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -22,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import answer_cache, budget
+from app import answer_cache, budget, email_codes, mailer
 from app.cache import redis_is_up
 from app.ratelimit import (
     AUTH_ATTEMPTS_PER_MINUTE,
@@ -114,10 +112,25 @@ class AskResponse(BaseModel):
     sources: list[Source]
 
 
-class SignupRequest(BaseModel):
+class EmailRequest(BaseModel):
     email: str = Field(min_length=3, max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class CodeRequest(EmailRequest):
+    code: str = Field(min_length=1, max_length=20)
+
+
+class CompleteRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=2000)
     password: str = Field(min_length=8, max_length=128)
-    invite_code: str = Field(default="", max_length=200)
+
+
+class MessageOut(BaseModel):
+    message: str
+
+
+class CodeTokenOut(BaseModel):
+    token: str
 
 
 class UserOut(BaseModel):
@@ -189,32 +202,131 @@ def health():
     return {"status": "ok", "redis": "up" if redis_is_up() else "down"}
 
 
+# Sign-up and password reset by a code sent to the email (open sign-up, replacing the invite
+# code of Step 8.3c). Three steps each: start (email the code), verify (code -> short-lived
+# token), complete (token + password -> logged in). All six count toward the per-IP auth limit.
+
+EMAIL_EXISTS = "An account with this email already exists. Log in instead."
+NO_ACCOUNT = "No account with this email."
+CLOSED = {
+    "signup": "Sign-up is not available right now. Try again later.",
+    "reset": "Password reset is not available right now. Try again later.",
+}
+TOKEN_EXPIRED = {
+    "signup": "Your email check has expired. Start again.",
+    "reset": "Your reset has expired. Start again.",
+}
+
+
+def normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def send_code(db: Session, email: str, purpose: str) -> MessageOut:
+    # Without a Resend key nobody can receive a code, so the flow is closed (no shortcut).
+    if not mailer.is_configured():
+        raise HTTPException(status_code=503, detail=CLOSED[purpose])
+    try:
+        email_codes.new_code(
+            db, email, purpose, lambda code: mailer.send_code(email, purpose, code, email_codes.CODE_MINUTES)
+        )
+    except email_codes.TooSoon as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Wait {exc.wait} seconds before asking for a new code.",
+            headers={"Retry-After": str(exc.wait)},
+        )
+    except email_codes.DailyLimit:
+        raise HTTPException(status_code=429, detail="Too many codes for this email today. Try again tomorrow.")
+    except mailer.EmailError:
+        raise HTTPException(status_code=503, detail="We could not send the email. Try again in a few minutes.")
+    return MessageOut(message=f"We sent a 6-digit code to {email}. It expires in {email_codes.CODE_MINUTES} minutes.")
+
+
+def verify_code(db: Session, body: CodeRequest, purpose: str) -> CodeTokenOut:
+    email = normalize_email(body.email)
+    try:
+        token = email_codes.check_code(db, email, purpose, body.code.strip())
+    except email_codes.NoValidCode:
+        raise HTTPException(status_code=400, detail="This code has expired or is no longer valid. Send a new code.")
+    except email_codes.WrongCode as exc:
+        if exc.tries_left == 0:
+            raise HTTPException(status_code=400, detail="That code is not right, and it is now used up. Send a new code.")
+        tries = "try" if exc.tries_left == 1 else "tries"
+        raise HTTPException(status_code=400, detail=f"That code is not right. {exc.tries_left} {tries} left.")
+    return CodeTokenOut(token=token)
+
+
+def use_token(db: Session, token: str, purpose: str) -> str:
+    try:
+        return email_codes.use_token(db, token, purpose)
+    except email_codes.InvalidToken:
+        raise HTTPException(status_code=400, detail=TOKEN_EXPIRED[purpose])
+
+
+@app.post("/signup/start", response_model=MessageOut, dependencies=[Depends(limit_auth_attempts)])
+def signup_start(body: EmailRequest, db: Session = Depends(get_db)):
+    email = normalize_email(body.email)
+    # The owner's choice: say so on the form (it lets anyone check whether an email is registered).
+    if db.scalar(select(User).where(User.email == email)):
+        raise HTTPException(status_code=409, detail=EMAIL_EXISTS)
+    return send_code(db, email, "signup")
+
+
+@app.post("/signup/verify", response_model=CodeTokenOut, dependencies=[Depends(limit_auth_attempts)])
+def signup_verify(body: CodeRequest, db: Session = Depends(get_db)):
+    return verify_code(db, body, "signup")
+
+
 @app.post(
-    "/signup",
-    response_model=UserOut,
+    "/signup/complete",
+    response_model=TokenOut,
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(limit_auth_attempts)],
 )
-def signup(body: SignupRequest, db: Session = Depends(get_db)):
-    # Sign-up is by invitation (Step 8.3c). With no INVITE_CODE configured it is closed, so
-    # forgetting the setting on a server can never open it to everyone.
-    invite_code = os.environ.get("INVITE_CODE", "")
-    if not invite_code:
-        raise HTTPException(status_code=403, detail="Sign-up is closed.")
-    if not hmac.compare_digest(body.invite_code.strip().encode(), invite_code.encode()):
-        raise HTTPException(status_code=403, detail="That invite code is not valid.")
-    email = body.email.strip().lower()
+def signup_complete(body: CompleteRequest, db: Session = Depends(get_db)):
+    email = use_token(db, body.token, "signup")
     if db.scalar(select(User).where(User.email == email)):
-        raise HTTPException(status_code=409, detail="Email already registered")
+        db.rollback()
+        raise HTTPException(status_code=409, detail=EMAIL_EXISTS)
     user = User(email=email, password_hash=hash_password(body.password))
     db.add(user)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Email already registered")
+        raise HTTPException(status_code=409, detail=EMAIL_EXISTS)
     db.refresh(user)
-    return UserOut(id=user.id, email=user.email, is_demo=user.is_demo)
+    return TokenOut(access_token=create_access_token(user.id), token_type="bearer")
+
+
+@app.post("/password/start", response_model=MessageOut, dependencies=[Depends(limit_auth_attempts)])
+def password_start(body: EmailRequest, db: Session = Depends(get_db)):
+    email = normalize_email(body.email)
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None:
+        raise HTTPException(status_code=404, detail=NO_ACCOUNT)
+    if user.is_demo:
+        # The shared demo account's password is set with scripts/create_demo_account.py.
+        raise HTTPException(status_code=403, detail="The demo account's password cannot be reset.")
+    return send_code(db, email, "reset")
+
+
+@app.post("/password/verify", response_model=CodeTokenOut, dependencies=[Depends(limit_auth_attempts)])
+def password_verify(body: CodeRequest, db: Session = Depends(get_db)):
+    return verify_code(db, body, "reset")
+
+
+@app.post("/password/complete", response_model=TokenOut, dependencies=[Depends(limit_auth_attempts)])
+def password_complete(body: CompleteRequest, db: Session = Depends(get_db)):
+    email = use_token(db, body.token, "reset")
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None or user.is_demo:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=TOKEN_EXPIRED["reset"])
+    user.password_hash = hash_password(body.password)
+    db.commit()
+    return TokenOut(access_token=create_access_token(user.id), token_type="bearer")
 
 
 @app.post("/login", response_model=TokenOut, dependencies=[Depends(limit_auth_attempts)])
