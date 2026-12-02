@@ -8,40 +8,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-type Mode = "login" | "signup";
-
-const copy = {
-  login: {
-    action: "/api/auth/login",
-    submit: "Log in",
-    busy: "Logging in…",
-    passwordAutocomplete: "current-password",
-    switchText: "No account yet?",
-    switchLink: { href: "/signup", label: "Sign up" },
-  },
-  signup: {
-    action: "/api/auth/signup",
-    submit: "Create account",
-    busy: "Creating account…",
-    passwordAutocomplete: "new-password",
-    switchText: "Already have an account?",
-    switchLink: { href: "/login", label: "Log in" },
-  },
-} as const;
-
 /** Why the person was sent to log in (set by the dashboard's session check). */
 const reasons: Record<string, string> = {
   required: "Log in to see your dashboard.",
   expired: "Your session has ended. Log in again.",
 };
 
-export function AuthForm({ mode }: { mode: Mode }) {
+/** The login form. Sign-up and password reset are in email-code-form.tsx. */
+export function AuthForm() {
   const router = useRouter();
   const reason = reasons[useSearchParams().get("reason") ?? ""];
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const c = copy[mode];
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,14 +28,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(c.action, {
+      const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: form.get("email"),
-          password: form.get("password"),
-          ...(mode === "signup" ? { invite_code: form.get("invite_code") } : {}),
-        }),
+        body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
       });
       if (response.ok) {
         router.push("/dashboard");
@@ -73,26 +48,27 @@ export function AuthForm({ mode }: { mode: Mode }) {
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-5">
-      {mode === "login" && reason && (
-        <p className="rounded-md border border-edge px-3 py-2 text-sm">{reason}</p>
-      )}
+      {reason && <p className="rounded-md border border-edge px-3 py-2 text-sm">{reason}</p>}
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="email">Email</Label>
         <Input id="email" name="email" type="email" autoComplete="email" required maxLength={255} />
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="password">Password</Label>
+        <div className="flex items-baseline justify-between gap-3">
+          <Label htmlFor="password">Password</Label>
+          <Link href="/forgot-password" className="text-sm text-link underline underline-offset-2">
+            Forgot password?
+          </Link>
+        </div>
         <div className="flex gap-2">
           <Input
             id="password"
             name="password"
             type={showPassword ? "text" : "password"}
-            autoComplete={c.passwordAutocomplete}
+            autoComplete="current-password"
             required
-            minLength={mode === "signup" ? 8 : undefined}
             maxLength={128}
-            aria-describedby={mode === "signup" ? "password-hint" : undefined}
           />
           <Button
             variant="secondary"
@@ -104,29 +80,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
             {showPassword ? "Hide" : "Show"}
           </Button>
         </div>
-        {mode === "signup" && (
-          <p id="password-hint" className="text-sm">
-            At least 8 characters.
-          </p>
-        )}
       </div>
-
-      {mode === "signup" && (
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="invite-code">Invite code</Label>
-          <Input
-            id="invite-code"
-            name="invite_code"
-            autoComplete="off"
-            required
-            maxLength={200}
-            aria-describedby="invite-hint"
-          />
-          <p id="invite-hint" className="text-sm">
-            Sign-up is by invitation. Ask the owner for a code.
-          </p>
-        </div>
-      )}
 
       {/* role="alert" makes screen readers announce the message when it appears. */}
       <p role="alert" className="min-h-6 text-sm font-medium">
@@ -134,13 +88,13 @@ export function AuthForm({ mode }: { mode: Mode }) {
       </p>
 
       <Button type="submit" disabled={busy}>
-        {busy ? c.busy : c.submit}
+        {busy ? "Logging in…" : "Log in"}
       </Button>
 
       <p className="text-sm">
-        {c.switchText}{" "}
-        <Link href={c.switchLink.href} className="text-link underline underline-offset-2">
-          {c.switchLink.label}
+        No account yet?{" "}
+        <Link href="/signup" className="text-link underline underline-offset-2">
+          Sign up
         </Link>
       </p>
     </form>

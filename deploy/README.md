@@ -53,7 +53,7 @@ ssh -i path/to/key.pem ubuntu@ELASTIC_IP
 cd codebase-qa
 cp .env.example .env
 nano .env       # fill POSTGRES_PASSWORD, OPENAI_API_KEY, OPENAI_MODEL, JWT_SECRET,
-                # GITHUB_WEBHOOK_SECRET, INVITE_CODE, DOMAIN (generate: openssl rand -hex 32)
+                # GITHUB_WEBHOOK_SECRET, RESEND_API_KEY, EMAIL_FROM, DOMAIN (generate: openssl rand -hex 32)
 chmod 600 .env
 ```
 `DATABASE_URL` in `.env` is only for running things outside Docker; the containers build their
@@ -113,7 +113,7 @@ From your PC: `SERVER=ubuntu@ELASTIC_IP bash deploy/deploy.sh`
       `curl -m 5 http://ELASTIC_IP:3000`, `:8000`, `:5432`, `:6379`
 - [ ] `sudo ufw status` shows only 22, 80, 443; the EC2 security group matches (SSH from your IP only)
 - [ ] `.env` is `chmod 600` and not in git (`git status` is clean)
-- [ ] Sign-up without the invite code is refused; with it, it works
+- [ ] Sign-up with a real email works (the code arrives), and so does Forgot password
 - [ ] The demo account can ask but not add, refresh or delete repositories
 - [ ] OpenAI spending limit set
 - [ ] A backup exists and the restore drill above worked once on the server

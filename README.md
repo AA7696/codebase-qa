@@ -69,8 +69,8 @@ flowchart LR
    only from that code, with `[n]` citations. The answer streams back as server-sent events;
    each citation links to the exact lines on GitHub.
 3. **Production guards.** Per-user isolation on every query, rate limits (10 questions/min per
-   user, 5 login attempts/min per IP), a daily token budget per user, invite-only sign-up, a
-   read-only demo account, and one structured JSON log line per request with retrieval time,
+   user, 5 login or sign-up attempts/min per IP), a daily token budget per user, sign-up with
+   the email verified by a one-time code (also used for password reset), a read-only demo account, and one structured JSON log line per request with retrieval time,
    model time and tokens.
 
 ## Design decisions and trade-offs
@@ -105,10 +105,10 @@ flowchart LR
 Requires Docker.
 
 ```bash
-cp .env.example .env      # set POSTGRES_PASSWORD, OPENAI_API_KEY, OPENAI_MODEL, JWT_SECRET, INVITE_CODE
+cp .env.example .env      # set POSTGRES_PASSWORD, OPENAI_API_KEY, OPENAI_MODEL, JWT_SECRET, RESEND_API_KEY
 docker compose up -d --build
 ```
-Open http://localhost:3000, sign up with your invite code, add a public GitHub repository and
+Open http://localhost:3000, sign up (the code arrives by email, sent through Resend), add a public GitHub repository and
 ask a question once it shows as ready.
 
 Development without Docker for the app (Python 3.10, Node 22):
