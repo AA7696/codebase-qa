@@ -1,0 +1,224 @@
+"""Chunking for languages other than Python, with tree-sitter (docs/languages_plan.md).
+
+The chunks mirror the Python chunker's (app/chunker.py): one per function, one per class header
+and one per method (named "Class.method"), each including the doc comment directly above it.
+Top-level code outside any declaration is grouped into "top-level code" chunks of up to
+TOP_LEVEL_LINES lines, so it can still be found. Python files never come here.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import tree_sitter
+import tree_sitter_javascript
+import tree_sitter_typescript
+
+TOP_LEVEL_LINES = 60
+MAX_NAME = 120
+
+
+@dataclass(frozen=True)
+class Lang:
+    name: str
+    language: tree_sitter.Language
+
+
+JAVASCRIPT = Lang("javascript", tree_sitter.Language(tree_sitter_javascript.language()))
+TYPESCRIPT = Lang("typescript", tree_sitter.Language(tree_sitter_typescript.language_typescript()))
+TSX = Lang("typescript", tree_sitter.Language(tree_sitter_typescript.language_tsx()))
+
+LANGUAGE_OF_SUFFIX = {
+    ".js": JAVASCRIPT,
+    ".jsx": JAVASCRIPT,
+    ".mjs": JAVASCRIPT,
+    ".cjs": JAVASCRIPT,
+    ".ts": TYPESCRIPT,
+    ".mts": TYPESCRIPT,
+    ".cts": TYPESCRIPT,
+    ".tsx": TSX,
+}
+
+FUNCTION_VALUES = {"arrow_function", "function_expression", "function", "generator_function"}
+CLASS_NODES = {"class_declaration", "abstract_class_declaration", "class"}
+NAMED_TYPE_NODES = {"interface_declaration", "type_alias_declaration", "enum_declaration"}
+FUNCTION_NODES = {"function_declaration", "generator_function_declaration"}
+METHOD_NODES = {"method_definition", "abstract_method_signature"}
+
+
+def language_for(path: Path) -> Lang | None:
+    name = path.name.lower()
+    if name.endswith(".d.ts") or name.endswith(".min.js"):
+        return None  # type declarations and minified bundles
+    return LANGUAGE_OF_SUFFIX.get(path.suffix.lower())
+
+
+class _File:
+    def __init__(self, source: bytes, relative_name: str):
+        self.source = source
+        self.lines = source.decode("utf-8").splitlines()
+        self.relative_name = relative_name
+        self.chunks: list[dict] = []
+
+    def text(self, node) -> str:
+        return self.source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+
+    def add(self, name: str, start: int, end: int) -> None:
+        """start and end are 1-based, inclusive."""
+        while end > start and not self.lines[end - 1].strip():
+            end -= 1
+        self.chunks.append(
+            {
+                "file": self.relative_name,
+                "name": " ".join(name.split())[:MAX_NAME],
+                "start": start,
+                "end": end,
+                "code": "\n".join(self.lines[start - 1 : end]),
+            }
+        )
+
+
+def _line(node) -> int:
+    return node.start_point[0] + 1
+
+
+def _end_line(node) -> int:
+    # A node ending at column 0 ends on the line before (tree-sitter's end is exclusive).
+    row, column = node.end_point
+    return row if column == 0 and row > node.start_point[0] else row + 1
+
+
+def _with_doc_comment(children: list, index: int) -> int:
+    """The first line of children[index], including the comments directly above it."""
+    start = _line(children[index])
+    i = index - 1
+    while i >= 0 and children[i].type == "comment" and _end_line(children[i]) >= start - 1:
+        start = _line(children[i])
+        i -= 1
+    return start
+
+
+def _name(node, f: _File, fallback: str) -> str:
+    named = node.child_by_field_name("name")
+    return f.text(named) if named is not None else fallback
+
+
+def _unwrap(node):
+    """export function f() {} -> the function; export default class {} -> the class."""
+    if node.type == "export_statement":
+        inner = node.child_by_field_name("declaration") or node.child_by_field_name("value")
+        if inner is not None:
+            return inner
+    return node
+
+
+def _function_assignment(node, f: _File) -> str | None:
+    """`app.handle = function handle() {}` or `exports.x = () => {}`: the name, or None."""
+    if node.type != "expression_statement" or not node.named_children:
+        return None
+    expression = node.named_children[0]
+    if expression.type != "assignment_expression":
+        return None
+    right = expression.child_by_field_name("right")
+    left = expression.child_by_field_name("left")
+    if right is None or left is None or right.type not in FUNCTION_VALUES:
+        return None
+    return f.text(left)
+
+
+def _function_variable(node, f: _File) -> str | None:
+    """`const f = () => {}` (one declarator whose value is a function): the name, or None."""
+    if node.type not in {"lexical_declaration", "variable_declaration"}:
+        return None
+    declarators = [c for c in node.named_children if c.type == "variable_declarator"]
+    if len(declarators) != 1:
+        return None
+    value = declarators[0].child_by_field_name("value")
+    if value is None or value.type not in FUNCTION_VALUES:
+        return None
+    return _name(declarators[0], f, "function")
+
+
+def _class(node, f: _File, start: int) -> None:
+    """A class header chunk, then one chunk per method (as Python classes are chunked)."""
+    class_name = _name(node, f, "default export")
+    body = node.child_by_field_name("body")
+    members = body.named_children if body is not None else []
+    methods = [i for i, m in enumerate(members) if m.type in METHOD_NODES]
+    if not methods:
+        f.add(class_name, start, _end_line(node))
+        return
+    header_end = _with_doc_comment(members, methods[0]) - 1
+    f.add(class_name, start, max(start, header_end))
+    for i in methods:
+        method = members[i]
+        f.add(f"{class_name}.{_name(method, f, 'method')}", _with_doc_comment(members, i), _end_line(method))
+
+
+def _is_declaration(node, f: _File) -> bool:
+    return (
+        node.type in FUNCTION_NODES | CLASS_NODES | NAMED_TYPE_NODES | FUNCTION_VALUES
+        or _function_variable(node, f) is not None
+        or _function_assignment(node, f) is not None
+    )
+
+
+def chunk_source(source: bytes, relative_name: str, lang: Lang) -> list[dict]:
+    """Cut one file into chunks (dictionaries like app/chunker.py's)."""
+    f = _File(source, relative_name)
+    tree = tree_sitter.Parser(lang.language).parse(source)
+    children = tree.root_node.children
+    leftover: list[tuple[int, int]] = []  # neighbouring top-level statements, not yet a chunk
+
+    for index, child in enumerate(children):
+        if child.type == "comment":
+            continue  # attached to the declaration below it, or part of top-level code
+        node = _unwrap(child)
+        start = _with_doc_comment(children, index)
+        end = _end_line(child)
+        if not _is_declaration(node, f):
+            leftover.append((start, end))
+            continue
+        _add_top_level(f, leftover)  # a declaration ends the run of top-level code before it
+        leftover = []
+        if node.type in FUNCTION_NODES:
+            f.add(_name(node, f, "function"), start, end)
+        elif node.type in CLASS_NODES:
+            _class(node, f, start)
+        elif node.type in NAMED_TYPE_NODES:
+            f.add(_name(node, f, node.type.replace("_declaration", "")), start, end)
+        elif node.type in FUNCTION_VALUES:  # export default function () {}
+            f.add("default export", start, end)
+        else:
+            f.add(_function_variable(node, f) or _function_assignment(node, f) or "function", start, end)
+
+    _add_top_level(f, leftover)
+    f.chunks.sort(key=lambda c: (c["start"], c["end"]))
+    return f.chunks
+
+
+def _add_top_level(f: _File, ranges: list[tuple[int, int]]) -> None:
+    """Group neighbouring top-level statements into chunks of at most TOP_LEVEL_LINES lines."""
+    group_start = group_end = None
+    for start, end in ranges:
+        if group_start is not None and end - group_start + 1 > TOP_LEVEL_LINES:
+            _add_window(f, group_start, group_end)
+            group_start = None
+        if group_start is None:
+            group_start = start
+        group_end = end
+    if group_start is not None:
+        _add_window(f, group_start, group_end)
+
+
+def _add_window(f: _File, start: int, end: int) -> None:
+    """One statement longer than TOP_LEVEL_LINES (a big object literal) is cut into windows."""
+    for window_start in range(start, end + 1, TOP_LEVEL_LINES):
+        window_end = min(end, window_start + TOP_LEVEL_LINES - 1)
+        if any(line.strip() for line in f.lines[window_start - 1 : window_end]):
+            f.add("top-level code", window_start, window_end)
+
+
+def chunk_file(file_path: Path, repo_path: Path, lang: Lang) -> list[dict]:
+    return chunk_source(file_path.read_bytes(), file_path.relative_to(repo_path).as_posix(), lang)

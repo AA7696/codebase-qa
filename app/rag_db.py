@@ -42,7 +42,14 @@ def constants_mentioned(db: Session, repo_id: int, chunks: list[Chunk]) -> list[
     for c in const_chunks:
         if c.end_line - c.start_line + 1 > MAX_CONST_LINES:
             continue
-        for node in ast.parse(c.code).body:
+        # Only the Python chunker makes "constants" chunks; the guards keep it that way.
+        if not c.file.endswith(".py"):
+            continue
+        try:
+            body = ast.parse(c.code).body
+        except SyntaxError:
+            continue
+        for node in body:
             if not isinstance(node, (ast.Assign, ast.AnnAssign)):
                 continue
             target = node.targets[0] if isinstance(node, ast.Assign) else node.target

@@ -96,8 +96,34 @@ def chunk_file(file_path: Path, repo_path: Path) -> list[dict]:
     return found
 
 
+# Other languages (app/code_chunker.py) also skip their test and generated-code conventions.
+# Python keeps exactly the rules above, so its chunks (and measured quality) do not change.
+OTHER_SKIP_FOLDERS = SKIP_FOLDERS | {"test", "__tests__", "__mocks__", "vendor", "coverage", ".next"}
+TEST_FILE_MARKERS = (".test.", ".spec.", "_test.")
+MAX_FILE_BYTES = 500_000
+MAX_LINE_CHARS = 1_000  # longer lines mean a minified or generated file
+
+
+def _skip_other(relative: Path) -> bool:
+    name = relative.name.lower()
+    return (
+        any(part in OTHER_SKIP_FOLDERS for part in relative.parts)
+        or any(marker in name for marker in TEST_FILE_MARKERS)
+        or relative.parts[:2] == ("src", "test")
+    )
+
+
+def _looks_generated(file_path: Path) -> bool:
+    if file_path.stat().st_size > MAX_FILE_BYTES:
+        return True
+    with open(file_path, "rb") as f:
+        return any(len(line) > MAX_LINE_CHARS for line in f)
+
+
 def chunk_repo(repo_path: Path, skip_folders: set[str] = SKIP_FOLDERS) -> tuple[list[dict], list[str]]:
-    """Chunk every Python file of a repo. Returns (chunks, files that could not be read)."""
+    """Chunk every supported file of a repo. Returns (chunks, files that could not be read)."""
+    from app import code_chunker
+
     all_chunks, skipped = [], []
     for file_path in sorted(repo_path.rglob("*.py")):
         relative = file_path.relative_to(repo_path)
@@ -109,5 +135,20 @@ def chunk_repo(repo_path: Path, skip_folders: set[str] = SKIP_FOLDERS) -> tuple[
         try:
             all_chunks.extend(chunk_file(file_path, repo_path))
         except (SyntaxError, UnicodeDecodeError, ValueError, RecursionError):
+            skipped.append(relative.as_posix())
+
+    for file_path in sorted(repo_path.rglob("*")):
+        lang = code_chunker.language_for(file_path)
+        if lang is None or not file_path.is_file():
+            continue
+        relative = file_path.relative_to(repo_path)
+        if _skip_other(relative):
+            continue
+        if file_path.is_symlink() or _looks_generated(file_path):
+            skipped.append(relative.as_posix())
+            continue
+        try:
+            all_chunks.extend(code_chunker.chunk_file(file_path, repo_path, lang))
+        except (UnicodeDecodeError, ValueError, RecursionError):
             skipped.append(relative.as_posix())
     return all_chunks, skipped

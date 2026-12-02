@@ -1,0 +1,153 @@
+"""Chunking JavaScript and TypeScript with tree-sitter (docs/languages_plan.md, step L1)."""
+
+from pathlib import Path
+
+from app.chunker import chunk_file, chunk_repo
+from app.code_chunker import JAVASCRIPT, TSX, TYPESCRIPT, chunk_source, language_for
+
+
+def chunks(source: str, lang=JAVASCRIPT, name="lib/app.js"):
+    return [(c["name"], c["start"], c["end"]) for c in chunk_source(source.encode(), name, lang)]
+
+
+def test_javascript_functions_in_every_common_form():
+    source = """\
+/** Adds two numbers. */
+function add(a, b) { return a + b }
+export function sub(a, b) { return a - b }
+const mul = (a, b) => a * b;
+export const div = function (a, b) { return a / b };
+module.exports.mod = function mod(a, b) { return a % b };
+app.handle = function handle(req, res) {
+  return res;
+};
+export default function () {}
+"""
+    assert chunks(source) == [
+        ("add", 1, 2),  # the doc comment belongs to the function
+        ("sub", 3, 3),
+        ("mul", 4, 4),
+        ("div", 5, 5),
+        ("module.exports.mod", 6, 6),
+        ("app.handle", 7, 9),
+        ("default export", 10, 10),
+    ]
+
+
+def test_classes_get_a_header_chunk_and_one_chunk_per_method():
+    source = """\
+class Router extends Base {
+  stack = [];
+
+  constructor() { super() }
+  /** Handle a request. */
+  handle(req, res) {
+    return 1;
+  }
+  static create() {}
+}
+class Empty {}
+"""
+    assert chunks(source) == [
+        ("Router", 1, 2),  # trailing blank lines are trimmed, as in the Python chunker
+        ("Router.constructor", 4, 4),
+        ("Router.handle", 5, 8),
+        ("Router.create", 9, 9),
+        ("Empty", 11, 11),
+    ]
+
+
+def test_top_level_code_is_grouped_between_declarations():
+    source = """\
+var debug = require('debug');
+var flatten = require('array-flatten');
+
+function a() {}
+const config = { port: 3000 };
+app.get('/', (req, res) => res.send('hi'));
+"""
+    assert chunks(source) == [("top-level code", 1, 2), ("a", 4, 4), ("top-level code", 5, 6)]
+
+
+def test_a_long_top_level_statement_is_cut_into_windows():
+    body = "\n".join(f"  key{i}: {i}," for i in range(130))
+    names = chunks("module.exports = {\n" + body + "\n};\n")
+    assert [n for n, _, _ in names] == ["top-level code"] * 3
+    assert names[0][1:] == (1, 60) and names[1][1:] == (61, 120)
+
+
+def test_typescript_types_and_classes():
+    source = """\
+export interface User { id: number }
+export type Id = string | number;
+export enum Color { Red, Green }
+/** A store. */
+export abstract class Repo<T> implements Store {
+  private items: T[] = [];
+  find(id: Id): T | undefined { return undefined }
+}
+export const load = async <T,>(x: T): Promise<T> => x;
+"""
+    assert chunks(source, TYPESCRIPT, "src/repo.ts") == [
+        ("User", 1, 1),
+        ("Id", 2, 2),
+        ("Color", 3, 3),
+        ("Repo", 4, 6),
+        ("Repo.find", 7, 7),
+        ("load", 9, 9),
+    ]
+
+
+def test_tsx_components():
+    source = "export const Button = ({ label }: Props) => <button>{label}</button>;\n"
+    assert chunks(source, TSX, "src/button.tsx") == [("Button", 1, 1)]
+
+
+def test_broken_code_does_not_crash():
+    assert chunks("function (((( {\n  oops\n") != []  # still chunked somehow, no exception
+
+
+def test_language_by_file_name():
+    assert language_for(Path("a.js")) is JAVASCRIPT
+    assert language_for(Path("a.mjs")) is JAVASCRIPT
+    assert language_for(Path("a.ts")) is TYPESCRIPT
+    assert language_for(Path("a.tsx")) is TSX
+    assert language_for(Path("types.d.ts")) is None
+    assert language_for(Path("bundle.min.js")) is None
+    assert language_for(Path("a.py")) is None  # Python keeps its own chunker
+
+
+def write(root: Path, relative: str, text: str) -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_chunk_repo_reads_python_and_javascript_and_skips_tests_and_generated_code(tmp_path):
+    write(tmp_path, "pkg/core.py", "def run():\n    return 1\n")
+    write(tmp_path, "lib/app.js", "function start() {}\n")
+    write(tmp_path, "src/util.ts", "export function util() {}\n")
+    write(tmp_path, "test/app.js", "function testOnly() {}\n")
+    write(tmp_path, "lib/app.test.js", "function testOnly() {}\n")
+    write(tmp_path, "lib/__tests__/x.js", "function testOnly() {}\n")
+    write(tmp_path, "node_modules/dep/index.js", "function dep() {}\n")
+    write(tmp_path, "vendor/lib.js", "function vendored() {}\n")
+    write(tmp_path, "lib/types.d.ts", "export function typesOnly(): void;\n")
+    write(tmp_path, "dist/bundle.js", "function built() {}\n")
+    write(tmp_path, "lib/minified.js", "var a=1;" * 200 + "\n")
+
+    found, skipped = chunk_repo(tmp_path)
+    assert sorted((c["file"], c["name"]) for c in found) == [
+        ("lib/app.js", "start"),
+        ("pkg/core.py", "run"),
+        ("src/util.ts", "util"),
+    ]
+    assert skipped == ["lib/minified.js"]  # looks generated: counted, not chunked
+
+
+def test_python_files_are_chunked_exactly_as_before(tmp_path):
+    source = '"""Module."""\nHOOKS = ["response"]\n\nclass A:\n    def m(self):\n        return 1\n'
+    write(tmp_path, "pkg/a.py", source)
+    write(tmp_path, "web/app.js", "function x() {}\n")
+    found, _ = chunk_repo(tmp_path)
+    assert [c for c in found if c["file"].endswith(".py")] == chunk_file(tmp_path / "pkg/a.py", tmp_path)
